@@ -1,0 +1,6 @@
+{
+  "name": "Serbian News",
+  "description": "Srpski RSS agregator vesti sa tamnim režimom čitanja, omiljenim portalima i PWA podrškom.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
