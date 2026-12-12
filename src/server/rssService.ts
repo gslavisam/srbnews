@@ -168,7 +168,7 @@ function refreshRawFeed(feedUrl: string): Promise<RawCacheEntry> {
   const task = (async (): Promise<RawCacheEntry> => {
     try {
       const response = await fetch(feedUrl, {
-        signal: AbortSignal.timeout(3200),
+        signal: AbortSignal.timeout(2500),
         headers: {
           'User-Agent':
             'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',

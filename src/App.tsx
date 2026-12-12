@@ -115,13 +115,22 @@ export default function App() {
         if (!res.ok) {
           throw new Error('Greška pri učitavanju vesti');
         }
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
+          throw new Error('Neispravan odgovor servera');
+        }
         const data = (await res.json()) as NewsApiResponse;
+        if (!Array.isArray(data.articles)) {
+          throw new Error('Neispravan format vesti');
+        }
         if (data.articles.length > 0) {
           setAllArticles(data.articles);
           setCachedStore({
             articles: data.articles,
             fetchedAt: Date.now(),
           });
+        } else if (allArticles.length === 0) {
+          setErrorMsg('Vesti trenutno nisu dostupne. Pokušaj osvežavanje za trenutak.');
         }
       } catch {
         if (allArticles.length === 0) {

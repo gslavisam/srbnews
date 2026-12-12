@@ -1,5 +1,4 @@
 import {Readability} from '@mozilla/readability';
-import {JSDOM} from 'jsdom';
 import {SOURCES_CATALOG} from '../shared/sources.ts';
 import type {ParsedArticleResponse, ReaderBlock} from '../shared/types.ts';
 
@@ -75,8 +74,72 @@ function sanitizeHttpImageUrl(raw: string | null | undefined, baseUrl: string): 
   }
 }
 
-function extractBlocksFromArticleHtml(articleHtml: string): ReaderBlock[] {
-  const dom = new JSDOM(`<!doctype html><html><body>${articleHtml}</body></html>`);
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_, num) => {
+      const code = Number(num);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : _;
+    })
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : _;
+    });
+}
+
+function extractBlocksRegex(html: string): ReaderBlock[] {
+  const cleanedHtml = html
+    .replace(/<(script|style|nav|footer|header|aside|noscript|svg)[\s\S]*?<\/\1>/gi, ' ');
+  const blocks: ReaderBlock[] = [];
+  const seenText = new Set<string>();
+  const tagRegex = /<(h2|h3|h4|p|blockquote|li)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+
+  let match: RegExpExecArray | null;
+  while ((match = tagRegex.exec(cleanedHtml)) !== null) {
+    const tag = match[1].toLowerCase();
+    const rawText = decodeHtmlEntities(match[2].replace(/<[^>]+>/g, ' '))
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (rawText.length < 24 || seenText.has(rawText)) continue;
+    seenText.add(rawText);
+
+    let type: ReaderBlock['type'] = 'p';
+    if (tag === 'h2') type = 'h2';
+    else if (tag === 'h3' || tag === 'h4') type = 'h3';
+    else if (tag === 'blockquote') type = 'blockquote';
+    else if (tag === 'li') type = 'li';
+
+    blocks.push({type, text: rawText});
+    if (blocks.length >= 80) break;
+  }
+
+  return blocks;
+}
+
+function extractMetaRegex(html: string, attr: string, value: string): string | null {
+  const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re1 = new RegExp(
+    `<meta[^>]*${attr}=["']${escaped}["'][^>]*content=["']([^"']+)["'][^>]*>`,
+    'i',
+  );
+  const re2 = new RegExp(
+    `<meta[^>]*content=["']([^"']+)["'][^>]*${attr}=["']${escaped}["'][^>]*>`,
+    'i',
+  );
+  return (html.match(re1)?.[1] || html.match(re2)?.[1] || null);
+}
+
+function extractBlocksFromArticleHtml(
+  articleHtml: string,
+  JSDOMClass: typeof import('jsdom').JSDOM,
+): ReaderBlock[] {
+  const dom = new JSDOMClass(`<!doctype html><html><body>${articleHtml}</body></html>`);
   const doc = dom.window.document;
   const blocks: ReaderBlock[] = [];
   const seenText = new Set<string>();
@@ -135,7 +198,7 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
   for (let hop = 0; hop < 4; hop++) {
     const res = await fetch(currentUrl.toString(), {
       redirect: 'manual',
-      signal: AbortSignal.timeout(7000),
+      signal: AbortSignal.timeout(6000),
       headers: {
         'User-Agent':
           'Mozilla/5.0 (Linux; Android 14; Xiaomi 17T Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
@@ -189,53 +252,75 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
   }
 
   const html = await response.text();
-  const dom = new JSDOM(html, {url: currentUrl.toString()});
-  const doc = dom.window.document;
 
-  const ogImage =
-    doc.querySelector('meta[property="og:image"]')?.getAttribute('content') ||
-    doc.querySelector('meta[name="twitter:image"]')?.getAttribute('content');
+  let result: ParsedArticleResponse;
+  try {
+    const {JSDOM} = await import('jsdom');
+    const dom = new JSDOM(html, {url: currentUrl.toString()});
+    const doc = dom.window.document;
 
-  const leadImage = sanitizeHttpImageUrl(ogImage, currentUrl.toString());
+    const ogImage =
+      doc.querySelector('meta[property="og:image"]')?.getAttribute('content') ||
+      doc.querySelector('meta[name="twitter:image"]')?.getAttribute('content');
 
-  const reader = new Readability(doc);
-  const article = reader.parse();
+    const leadImage = sanitizeHttpImageUrl(ogImage, currentUrl.toString());
 
-  if (!article || !article.content) {
-    const fallbackResult: ParsedArticleResponse = {
-      title: doc.title || '',
+    const reader = new Readability(doc);
+    const article = reader.parse();
+
+    if (!article || !article.content) {
+      return {
+        title: doc.title || '',
+        byline: null,
+        siteName: currentUrl.hostname,
+        publishedTime: null,
+        leadImage,
+        excerpt: null,
+        blocks: [],
+        url: currentUrl.toString(),
+        fallbackOnly: true,
+      };
+    }
+
+    const rawByline = article.byline ? article.byline.trim() : null;
+    const cleanByline = rawByline
+      ? rawByline
+          .replace(/(Pon|Uto|Sre|Čet|Pet|Sub|Ned),?\s*\d{1,2}\.\d{1,2}\.\d{4}\.?.*$/i, '')
+          .replace(/Komentariši.*$/i, '')
+          .trim()
+      : null;
+
+    const blocks = extractBlocksFromArticleHtml(article.content, JSDOM);
+    result = {
+      title: (article.title || doc.title || '').trim(),
+      byline: cleanByline || null,
+      siteName: article.siteName ? article.siteName.trim() : currentUrl.hostname,
+      publishedTime: article.publishedTime || null,
+      leadImage,
+      excerpt: article.excerpt ? article.excerpt.trim() : null,
+      blocks,
+      url: currentUrl.toString(),
+      fallbackOnly: blocks.length === 0,
+    };
+  } catch {
+    const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const rawOgImage =
+      extractMetaRegex(html, 'property', 'og:image') ||
+      extractMetaRegex(html, 'name', 'twitter:image');
+    const leadImage = sanitizeHttpImageUrl(rawOgImage, currentUrl.toString());
+    const blocks = extractBlocksRegex(html);
+    result = {
+      title: titleMatch?.[1] ? decodeHtmlEntities(titleMatch[1]).replace(/\s+/g, ' ').trim() : '',
       byline: null,
       siteName: currentUrl.hostname,
       publishedTime: null,
       leadImage,
       excerpt: null,
-      blocks: [],
+      blocks,
       url: currentUrl.toString(),
-      fallbackOnly: true,
+      fallbackOnly: blocks.length === 0,
     };
-    return fallbackResult;
   }
-
-  const rawByline = article.byline ? article.byline.trim() : null;
-  const cleanByline = rawByline
-    ? rawByline
-        .replace(/(Pon|Uto|Sre|Čet|Pet|Sub|Ned),?\s*\d{1,2}\.\d{1,2}\.\d{4}\.?.*$/i, '')
-        .replace(/Komentariši.*$/i, '')
-        .trim()
-    : null;
-
-  const blocks = extractBlocksFromArticleHtml(article.content);
-  const result: ParsedArticleResponse = {
-    title: (article.title || doc.title || '').trim(),
-    byline: cleanByline || null,
-    siteName: article.siteName ? article.siteName.trim() : currentUrl.hostname,
-    publishedTime: article.publishedTime || null,
-    leadImage,
-    excerpt: article.excerpt ? article.excerpt.trim() : null,
-    blocks,
-    url: currentUrl.toString(),
-    fallbackOnly: blocks.length === 0,
-  };
 
   articleCache.set(validUrl.toString(), {
     expiresAt: Date.now() + 15 * 60 * 1000,
