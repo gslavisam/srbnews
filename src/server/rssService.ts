@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import Parser from 'rss-parser';
+import {decodeHtmlEntities} from '../shared/htmlEntities.ts';
 import {SOURCES_CATALOG} from '../shared/sources.ts';
 import type {NewsApiResponse, NewsArticle, NewsCategory, NewsSource} from '../shared/types.ts';
 
@@ -58,28 +59,10 @@ function sanitizeHttpUrl(raw?: string | null): string | null {
   }
 }
 
-function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#039;|&apos;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&#(\d+);/g, (_, num) => {
-      const code = Number(num);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : _;
-    })
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
-      const code = parseInt(hex, 16);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : _;
-    });
-}
-
 function stripHtmlTags(html: string): string {
   return decodeHtmlEntities(html)
     .replace(/<[^>]+>/g, ' ')
+    .replace(/\u00a0/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }

@@ -1,5 +1,6 @@
 import {Bookmark, Newspaper} from 'lucide-react';
 import {useEffect, useState} from 'react';
+import {cleanDecodedText} from '../shared/htmlEntities';
 import type {NewsArticle} from '../shared/types';
 import {formatSerbianRelativeTime} from '../utils/time';
 
@@ -32,6 +33,8 @@ export function NewsCard({
 
   const showImage = Boolean(article.imageUrl) && !imgFailed;
   const relTime = formatSerbianRelativeTime(article.publishedTimestamp);
+  const displayTitle = cleanDecodedText(article.title);
+  const displaySummary = cleanDecodedText(article.summary);
 
   if (featured) {
     return (
@@ -49,7 +52,7 @@ export function NewsCard({
                 )}
                 <img
                   src={article.imageUrl!}
-                  alt={article.title}
+                  alt={displayTitle}
                   loading="eager"
                   decoding="async"
                   fetchPriority="high"
@@ -112,13 +115,13 @@ export function NewsCard({
                 className="mt-2.5 block text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF7A00] rounded-sm"
               >
                 <h2 className="font-display text-[25px] sm:text-[29px] font-bold leading-snug text-white group-hover:text-[#FF7A00] transition-colors [text-wrap:balance]">
-                  {article.title}
+                  {displayTitle}
                 </h2>
               </button>
 
-              {article.summary && (
+              {displaySummary && (
                 <p className="mt-3 text-[19px] leading-relaxed text-neutral-400 line-clamp-3">
-                  {article.summary}
+                  {displaySummary}
                 </p>
               )}
             </div>
@@ -153,7 +156,7 @@ export function NewsCard({
             )}
             <img
               src={article.imageUrl!}
-              alt={article.title}
+              alt={displayTitle}
               loading={priority ? 'eager' : 'lazy'}
               decoding="async"
               fetchPriority={priority ? 'high' : 'auto'}
@@ -172,7 +175,7 @@ export function NewsCard({
               <Newspaper className="w-5 h-5 text-[#FF7A00]/50" />
             </div>
             <p className="text-[15px] leading-relaxed text-neutral-400 line-clamp-3">
-              {article.summary || article.sourceName}
+              {displaySummary || article.sourceName}
             </p>
           </div>
         )}
@@ -190,13 +193,13 @@ export function NewsCard({
             className="block w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF7A00] rounded-sm"
           >
             <h3 className="font-display text-[22px] font-bold leading-snug text-white group-hover:text-[#FF7A00] transition-colors line-clamp-3 [text-wrap:balance]">
-              {article.title}
+              {displayTitle}
             </h3>
           </button>
 
-          {showImage && article.summary && (
+          {showImage && displaySummary && (
             <p className="mt-2 text-[17px] leading-relaxed text-neutral-400 line-clamp-2">
-              {article.summary}
+              {displaySummary}
             </p>
           )}
         </div>

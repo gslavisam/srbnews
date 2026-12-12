@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
 import {useLocalStorage} from '../hooks/useLocalStorage';
+import {cleanDecodedText} from '../shared/htmlEntities';
 import type {NewsArticle, ParsedArticleResponse} from '../shared/types';
 import {formatExactDateTime, formatSerbianRelativeTime} from '../utils/time';
 
@@ -283,7 +284,9 @@ export function ReaderModal({
   if (!article) return null;
 
   const displayImage = (!imgFailed && (article.imageUrl || parsed?.leadImage)) || null;
-  const displayTitle = parsed?.title || article.title;
+  const displayTitle = cleanDecodedText(parsed?.title || article.title);
+  const displayByline = parsed?.byline ? cleanDecodedText(parsed.byline) : null;
+  const displaySummary = article.summary ? cleanDecodedText(article.summary) : '';
   const safeStep = Math.min(Math.max(fontStep, 0), FONT_SIZES.length - 1);
   const activeFont = FONT_SIZES[safeStep];
   const textSizeClass = activeFont.body;
@@ -442,8 +445,8 @@ export function ReaderModal({
         </h1>
 
         <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-neutral-400">
-          {parsed?.byline && <span>{parsed.byline}</span>}
-          {parsed?.byline && (
+          {displayByline && <span>{displayByline}</span>}
+          {displayByline && (
             <span className="text-neutral-600" aria-hidden="true">
               ·
             </span>
@@ -476,13 +479,14 @@ export function ReaderModal({
             </div>
           ) : parsed && parsed.blocks.length > 0 ? (
             parsed.blocks.map((block, idx) => {
+              const blockText = cleanDecodedText(block.text);
               if (block.type === 'h2') {
                 return (
                   <h2
                     key={idx}
                     className={`font-display ${activeFont.h2} font-bold text-white pt-3`}
                   >
-                    {block.text}
+                    {blockText}
                   </h2>
                 );
               }
@@ -492,7 +496,7 @@ export function ReaderModal({
                     key={idx}
                     className={`font-display ${activeFont.h3} font-bold text-neutral-100 pt-2`}
                   >
-                    {block.text}
+                    {blockText}
                   </h3>
                 );
               }
@@ -502,27 +506,27 @@ export function ReaderModal({
                     key={idx}
                     className={`rounded-xl bg-[#161616] border border-white/[0.08] p-4 italic text-neutral-300 ${textSizeClass}`}
                   >
-                    {block.text}
+                    {blockText}
                   </blockquote>
                 );
               }
               if (block.type === 'li') {
                 return (
                   <p key={idx} className={`${textSizeClass} text-neutral-200 pl-4`}>
-                    • {block.text}
+                    • {blockText}
                   </p>
                 );
               }
               return (
                 <p key={idx} className={`${textSizeClass} text-neutral-200`}>
-                  {block.text}
+                  {blockText}
                 </p>
               );
             })
           ) : (
             <div className="rounded-2xl bg-[#161616] border border-white/[0.08] p-5 space-y-4">
-              {article.summary && (
-                <p className={`${textSizeClass} text-neutral-200`}>{article.summary}</p>
+              {displaySummary && (
+                <p className={`${textSizeClass} text-neutral-200`}>{displaySummary}</p>
               )}
               <p className="text-sm text-neutral-400">
                 Ovaj portal ne dozvoljava kompletan prikaz teksta van svog sajta. Možeš pročitati ceo članak direktno na portalu.

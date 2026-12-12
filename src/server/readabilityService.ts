@@ -1,4 +1,5 @@
 import {Readability} from '@mozilla/readability';
+import {cleanDecodedText} from '../shared/htmlEntities.ts';
 import {SOURCES_CATALOG} from '../shared/sources.ts';
 import type {ParsedArticleResponse, ReaderBlock} from '../shared/types.ts';
 
@@ -74,25 +75,6 @@ function sanitizeHttpImageUrl(raw: string | null | undefined, baseUrl: string): 
   }
 }
 
-function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#039;|&apos;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&#(\d+);/g, (_, num) => {
-      const code = Number(num);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : _;
-    })
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
-      const code = parseInt(hex, 16);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : _;
-    });
-}
-
 function extractBlocksRegex(html: string): ReaderBlock[] {
   const cleanedHtml = html
     .replace(/<(script|style|nav|footer|header|aside|noscript|svg)[\s\S]*?<\/\1>/gi, ' ');
@@ -103,9 +85,7 @@ function extractBlocksRegex(html: string): ReaderBlock[] {
   let match: RegExpExecArray | null;
   while ((match = tagRegex.exec(cleanedHtml)) !== null) {
     const tag = match[1].toLowerCase();
-    const rawText = decodeHtmlEntities(match[2].replace(/<[^>]+>/g, ' '))
-      .replace(/\s+/g, ' ')
-      .trim();
+    const rawText = cleanDecodedText(match[2].replace(/<[^>]+>/g, ' '));
     if (rawText.length < 24 || seenText.has(rawText)) continue;
     seenText.add(rawText);
 
@@ -146,7 +126,7 @@ function extractBlocksFromArticleHtml(
 
   const elements = doc.body.querySelectorAll('h2, h3, h4, p, blockquote, li');
   elements.forEach((el) => {
-    const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    const text = cleanDecodedText(el.textContent || '');
     if (text.length < 18) return;
     if (seenText.has(text)) return;
     seenText.add(text);
@@ -270,7 +250,7 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
 
     if (!article || !article.content) {
       return {
-        title: doc.title || '',
+        title: cleanDecodedText(doc.title || ''),
         byline: null,
         siteName: currentUrl.hostname,
         publishedTime: null,
@@ -282,7 +262,7 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
       };
     }
 
-    const rawByline = article.byline ? article.byline.trim() : null;
+    const rawByline = article.byline ? cleanDecodedText(article.byline) : null;
     const cleanByline = rawByline
       ? rawByline
           .replace(/(Pon|Uto|Sre|Čet|Pet|Sub|Ned),?\s*\d{1,2}\.\d{1,2}\.\d{4}\.?.*$/i, '')
@@ -292,12 +272,12 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
 
     const blocks = extractBlocksFromArticleHtml(article.content, JSDOM);
     result = {
-      title: (article.title || doc.title || '').trim(),
+      title: cleanDecodedText(article.title || doc.title || ''),
       byline: cleanByline || null,
-      siteName: article.siteName ? article.siteName.trim() : currentUrl.hostname,
+      siteName: article.siteName ? cleanDecodedText(article.siteName) : currentUrl.hostname,
       publishedTime: article.publishedTime || null,
       leadImage,
-      excerpt: article.excerpt ? article.excerpt.trim() : null,
+      excerpt: article.excerpt ? cleanDecodedText(article.excerpt) : null,
       blocks,
       url: currentUrl.toString(),
       fallbackOnly: blocks.length === 0,
@@ -310,7 +290,7 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
     const leadImage = sanitizeHttpImageUrl(rawOgImage, currentUrl.toString());
     const blocks = extractBlocksRegex(html);
     result = {
-      title: titleMatch?.[1] ? decodeHtmlEntities(titleMatch[1]).replace(/\s+/g, ' ').trim() : '',
+      title: titleMatch?.[1] ? cleanDecodedText(titleMatch[1]) : '',
       byline: null,
       siteName: currentUrl.hostname,
       publishedTime: null,
