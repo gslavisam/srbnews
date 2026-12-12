@@ -1,4 +1,5 @@
 import {Readability} from '@mozilla/readability';
+import {GoogleDecoder} from 'google-news-url-decoder';
 import {cleanDecodedText} from '../shared/htmlEntities.ts';
 import {SOURCES_CATALOG} from '../shared/sources.ts';
 import type {ParsedArticleResponse, ReaderBlock} from '../shared/types.ts';
@@ -6,6 +7,7 @@ import type {ParsedArticleResponse, ReaderBlock} from '../shared/types.ts';
 const ALLOWED_DOMAINS = new Set<string>(
   SOURCES_CATALOG.flatMap((s) => s.allowedDomains.map((d) => d.toLowerCase())),
 );
+const googleDecoder = new GoogleDecoder();
 
 function isPrivateOrBlockedHost(hostname: string): boolean {
   const lower = hostname.toLowerCase().replace(/^\[|\]$/g, '');
@@ -152,26 +154,38 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
     throw new Error('URL nije dozvoljen za čitanje.');
   }
 
-  const cached = articleCache.get(validUrl.toString());
+  let readableUrl = validUrl;
+  if (readableUrl.hostname === 'news.google.com') {
+    try {
+      const decoded = await googleDecoder.decode(readableUrl.toString());
+      if (decoded.status && decoded.decoded_url) {
+        const originalUrl = isAllowedArticleUrl(decoded.decoded_url);
+        if (originalUrl) readableUrl = originalUrl;
+      }
+    } catch {
+      // Preserve the Google News URL when decoding is unavailable.
+    }
+  }
+
+  const cached = articleCache.get(readableUrl.toString());
   if (cached && cached.expiresAt > Date.now()) {
     return cached.data;
   }
-
-  if (validUrl.hostname === 'news.google.com') {
+  if (readableUrl.hostname === 'news.google.com') {
     return {
       title: '',
       byline: null,
-      siteName: 'Bloomberg Adria Srbija',
+      siteName: 'Google News',
       publishedTime: null,
       leadImage: null,
       excerpt: null,
       blocks: [],
-      url: validUrl.toString(),
+      url: readableUrl.toString(),
       fallbackOnly: true,
     };
   }
 
-  let currentUrl: URL = validUrl;
+  let currentUrl: URL = readableUrl;
   let response: Response | null = null;
 
   // Follow up to 3 validated redirects safely
@@ -302,7 +316,7 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
     };
   }
 
-  articleCache.set(validUrl.toString(), {
+  articleCache.set(readableUrl.toString(), {
     expiresAt: Date.now() + 15 * 60 * 1000,
     data: result,
   });

@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
 import Parser from 'rss-parser';
+import {GoogleDecoder} from 'google-news-url-decoder';
 import {decodeHtmlEntities} from '../shared/htmlEntities.ts';
 import {SOURCES_CATALOG} from '../shared/sources.ts';
 import type {NewsApiResponse, NewsArticle, NewsCategory, NewsSource} from '../shared/types.ts';
+import {isAllowedArticleUrl} from './readabilityService.ts';
 
 interface RawRssItem {
   title?: string;
@@ -33,6 +35,13 @@ const FRESH_TTL_MS = 3 * 60 * 1000; // 3 minutes fresh
 const STALE_TTL_MS = 30 * 60 * 1000; // 30 minutes stale-while-revalidate
 const rawFeedCache = new Map<string, RawCacheEntry>();
 const inFlightFetches = new Map<string, Promise<RawCacheEntry>>();
+const articleImageCache = new Map<string, {expiresAt: number; imageUrl: string | null}>();
+const inFlightArticleImages = new Map<string, Promise<string | null>>();
+const googleNewsLinkCache = new Map<string, {expiresAt: number; decodedUrl: string | null}>();
+const googleDecoder = new GoogleDecoder();
+let activeArticleImageFetches = 0;
+const ARTICLE_IMAGE_FETCH_LIMIT = 8;
+const ARTICLE_IMAGE_QUEUE: Array<() => void> = [];
 
 const parser = new Parser<Record<string, unknown>, RawRssItem>({
   customFields: {
@@ -67,9 +76,22 @@ function stripHtmlTags(html: string): string {
     .trim();
 }
 
-function extractImageFromItem(item: RawRssItem): string | null {
+function extractImageFromItem(item: RawRssItem, baseUrl?: string): string | null {
+  const resolveHttpUrl = (raw?: string): string | null => {
+    if (!raw) return null;
+    try {
+      const resolved = baseUrl ? new URL(raw.trim(), baseUrl) : new URL(raw.trim());
+      if (resolved.protocol === 'https:' || resolved.protocol === 'http:') {
+        return resolved.toString();
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  };
+
   if (item.enclosure?.url) {
-    const url = sanitizeHttpUrl(item.enclosure.url);
+    const url = resolveHttpUrl(item.enclosure.url);
     if (url) return url;
   }
 
@@ -82,7 +104,7 @@ function extractImageFromItem(item: RawRssItem): string | null {
     const list = Array.isArray(media) ? media : [media];
     for (const entry of list) {
       const candidate = entry?.$?.url || entry?.url;
-      const valid = sanitizeHttpUrl(candidate);
+      const valid = resolveHttpUrl(candidate);
       if (valid) return valid;
     }
     return null;
@@ -99,16 +121,189 @@ function extractImageFromItem(item: RawRssItem): string | null {
   );
 
   for (const html of htmlBlobs) {
-    const match = html.match(/<img[^>]+src=["']([^"']+)["']/i);
-    if (match?.[1]) {
-      const valid = sanitizeHttpUrl(match[1]);
-      if (valid && !valid.includes('pixel') && !valid.includes('tracker')) {
-        return valid;
+    const imgMatches = html.matchAll(/<(?:img|source)\b[^>]*>/gi);
+    for (const match of imgMatches) {
+      const tag = match[0];
+      const attributes = [
+        /\b(?:src|data-src|data-original|data-lazy-src)\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1],
+        /\bsrcset\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1]?.split(',')[0]?.trim().split(/\s+/)[0],
+      ];
+      for (const candidate of attributes) {
+        const valid = resolveHttpUrl(candidate);
+        if (
+          valid &&
+          !valid.includes('pixel') &&
+          !valid.includes('tracker') &&
+          !valid.includes('1x1')
+        ) {
+          return valid;
+        }
       }
     }
   }
 
   return null;
+}
+
+function extractArticleOgImage(html: string, baseUrl: string): string | null {
+  const metaPatterns = [
+    /<meta[^>]+(?:property|name)=["'](?:og:image|og:image:url|twitter:image|twitter:image:src)["'][^>]+content=["']([^"']+)["'][^>]*>/gi,
+    /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|og:image:url|twitter:image|twitter:image:src)["'][^>]*>/gi,
+  ];
+
+  for (const pattern of metaPatterns) {
+    for (const match of html.matchAll(pattern)) {
+      try {
+        const resolved = new URL(decodeHtmlEntities(match[1].trim()), baseUrl);
+        if (resolved.protocol === 'https:' || resolved.protocol === 'http:') {
+          return resolved.toString();
+        }
+      } catch {
+        // Try the next image candidate.
+      }
+    }
+  }
+
+  const imageSrcMatch = html.match(/<link[^>]+(?:rel=["']image_src["'])[^>]+href=["']([^"']+)["'][^>]*>/i)
+    || html.match(/<link[^>]+href=["']([^"']+)["'][^>]+rel=["']image_src["'][^>]*>/i);
+  if (imageSrcMatch?.[1]) {
+    try {
+      const resolved = new URL(decodeHtmlEntities(imageSrcMatch[1].trim()), baseUrl);
+      if (resolved.protocol === 'https:' || resolved.protocol === 'http:') {
+        return resolved.toString();
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+function acquireArticleImageSlot(): Promise<void> {
+  if (activeArticleImageFetches < ARTICLE_IMAGE_FETCH_LIMIT) {
+    activeArticleImageFetches++;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    ARTICLE_IMAGE_QUEUE.push(() => {
+      activeArticleImageFetches++;
+      resolve();
+    });
+  });
+}
+
+function releaseArticleImageSlot(): void {
+  activeArticleImageFetches--;
+  const next = ARTICLE_IMAGE_QUEUE.shift();
+  if (next) next();
+}
+
+async function fetchArticleImageUrl(rawUrl: string): Promise<string | null> {
+  const validUrl = isAllowedArticleUrl(rawUrl);
+  if (!validUrl) return null;
+
+  const cacheKey = validUrl.toString();
+  const cached = articleImageCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.imageUrl;
+
+  const inFlight = inFlightArticleImages.get(cacheKey);
+  if (inFlight) return inFlight;
+
+  const task = (async (): Promise<string | null> => {
+    await acquireArticleImageSlot();
+    try {
+      let currentUrl = validUrl;
+      let response: Response | null = null;
+
+      for (let hop = 0; hop < 4; hop++) {
+        const res = await fetch(currentUrl.toString(), {
+          redirect: 'manual',
+          signal: AbortSignal.timeout(3500),
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+            Accept: 'text/html,application/xhtml+xml',
+            'Accept-Language': 'sr-RS,sr;q=0.9,en;q=0.8',
+          },
+        });
+
+        if (res.status >= 300 && res.status < 400) {
+          const location = res.headers.get('location');
+          if (!location) break;
+          const nextUrl = isAllowedArticleUrl(new URL(location, currentUrl).toString());
+          if (!nextUrl) break;
+          currentUrl = nextUrl;
+          continue;
+        }
+
+        response = res;
+        break;
+      }
+
+      if (!response?.ok) return null;
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.includes('text/html') && !contentType.includes('application/xhtml')) {
+        return null;
+      }
+
+      const html = (await response.text()).slice(0, 2_000_000);
+      return extractArticleOgImage(html, currentUrl.toString());
+    } catch {
+      return null;
+    } finally {
+      releaseArticleImageSlot();
+    }
+  })();
+
+  inFlightArticleImages.set(cacheKey, task);
+  try {
+    const imageUrl = await task;
+    articleImageCache.set(cacheKey, {
+      expiresAt: Date.now() + (imageUrl ? 30 : 5) * 60 * 1000,
+      imageUrl,
+    });
+    return imageUrl;
+  } finally {
+    inFlightArticleImages.delete(cacheKey);
+  }
+}
+
+async function resolveGoogleNewsLinks(rawLinks: string[]): Promise<Map<string, string>> {
+  const uniqueLinks = Array.from(new Set(rawLinks));
+  const resolved = new Map<string, string>();
+  const uncachedLinks: string[] = [];
+
+  for (const rawLink of uniqueLinks) {
+    const cached = googleNewsLinkCache.get(rawLink);
+    if (cached && cached.expiresAt > Date.now() && cached.decodedUrl) {
+      resolved.set(rawLink, cached.decodedUrl);
+    } else {
+      uncachedLinks.push(rawLink);
+    }
+  }
+
+  if (uncachedLinks.length > 0) {
+    try {
+      const results = await googleDecoder.decodeBatch(uncachedLinks);
+      results.forEach((result, index) => {
+        if (!result.status || !result.decoded_url) return;
+        const validUrl = isAllowedArticleUrl(result.decoded_url);
+        if (!validUrl) return;
+        const decodedUrl = validUrl.toString();
+        const rawLink = uncachedLinks[index];
+        resolved.set(rawLink, decodedUrl);
+        googleNewsLinkCache.set(rawLink, {
+          expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+          decodedUrl,
+        });
+      });
+    } catch {
+      // Keep the original Google News link when decoding is unavailable.
+    }
+  }
+
+  return resolved;
 }
 
 function parsePublishedTimestamp(item: RawRssItem): number {
@@ -221,8 +416,20 @@ async function fetchSingleFeed(
 
   const articles: NewsArticle[] = [];
   const isGoogleNewsFeed = feedUrl.includes('news.google.com/');
+  const googleNewsResolvedLinks = isGoogleNewsFeed
+    ? await resolveGoogleNewsLinks(
+        items
+          .map((item) => sanitizeHttpUrl(item.link))
+          .filter((link): link is string => Boolean(link)),
+      )
+    : new Map<string, string>();
+
   for (const item of items) {
-    const cleanLink = sanitizeHttpUrl(item.link);
+    const rawLink = sanitizeHttpUrl(item.link);
+    if (!rawLink) continue;
+    const cleanLink = isGoogleNewsFeed
+      ? googleNewsResolvedLinks.get(rawLink) || rawLink
+      : rawLink;
     let cleanTitle = item.title ? stripHtmlTags(item.title) : '';
     if (!cleanLink || !cleanTitle) continue;
 
@@ -239,7 +446,7 @@ async function fetchSingleFeed(
       : item.contentSnippet || item.summary || item.content || item.contentEncoded || '';
     const cleanSummary = stripHtmlTags(rawSummary).slice(0, 260);
     const publishedTimestamp = parsePublishedTimestamp(item);
-    const imageUrl = extractImageFromItem(item);
+    const imageUrl = isGoogleNewsFeed ? null : extractImageFromItem(item, cleanLink);
 
     const id = crypto
       .createHash('sha1')
@@ -432,7 +639,29 @@ export async function getAggregatedNews(options: {
     }
   });
 
-  let merged = computePopularityScores(Array.from(dedupMap.values()));
+  let merged = Array.from(dedupMap.values());
+
+  const missingImageArticles = merged.filter((article) => !article.imageUrl).slice(0, 120);
+  if (missingImageArticles.length > 0) {
+    const imageResults = await Promise.all(
+      missingImageArticles.map(async (article) => ({
+        id: article.id,
+        imageUrl: await fetchArticleImageUrl(article.link),
+      })),
+    );
+    const imageById = new Map(
+      imageResults
+        .filter((result) => result.imageUrl)
+        .map((result) => [result.id, result.imageUrl]),
+    );
+    if (imageById.size > 0) {
+      merged = merged.map((article) =>
+        article.imageUrl ? article : {...article, imageUrl: imageById.get(article.id) || null},
+      );
+    }
+  }
+
+  merged = computePopularityScores(merged);
 
   if (options.sort === 'popular') {
     merged.sort((a, b) => b.popularityScore - a.popularityScore);
