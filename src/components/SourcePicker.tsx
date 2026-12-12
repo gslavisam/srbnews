@@ -25,11 +25,16 @@ export function SourcePicker({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mq = window.matchMedia('(max-width: 767px)');
     const handleChange = () => setIsMobile(mq.matches);
     handleChange();
-    mq.addEventListener('change', handleChange);
-    return () => mq.removeEventListener('change', handleChange);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', handleChange);
+      return () => mq.removeEventListener('change', handleChange);
+    }
+    mq.addListener(handleChange);
+    return () => mq.removeListener(handleChange);
   }, []);
 
   useEffect(() => {
@@ -212,7 +217,7 @@ export function SourcePicker({
               aria-modal="true"
               aria-label="Izaberi izvor vesti"
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-h-[82dvh] rounded-t-3xl bg-[#121212] border-t border-white/10 flex flex-col pb-safe shadow-2xl"
+              className="w-full max-h-[82vh] supports-[height:100dvh]:max-h-[82dvh] rounded-t-3xl bg-[#121212] border-t border-white/10 flex flex-col pb-safe shadow-2xl"
             >
               <div className="w-10 h-1.5 bg-neutral-700 rounded-full mx-auto mt-3 mb-1 shrink-0" />
               <div className="px-4 py-2.5 border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">

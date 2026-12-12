@@ -50,11 +50,11 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState<number>(INITIAL_VISIBLE_COUNT);
 
-  const [favoriteIds, setFavoriteIds] = useLocalStorage<string[]>(
+  const [rawFavoriteIds, setFavoriteIds] = useLocalStorage<string[]>(
     'novine_srb_favorites_v1',
     DEFAULT_FAVORITE_SOURCE_IDS,
   );
-  const [savedEntries, setSavedEntries] = useLocalStorage<SavedArticleEntry[]>(
+  const [rawSavedEntries, setSavedEntries] = useLocalStorage<SavedArticleEntry[]>(
     'novine_srb_saved_v1',
     [],
   );
@@ -63,8 +63,33 @@ export default function App() {
     {articles: [], fetchedAt: 0},
   );
 
-  const [allArticles, setAllArticles] = useState<NewsArticle[]>(cachedStore.articles);
-  const [loading, setLoading] = useState<boolean>(cachedStore.articles.length === 0);
+  const favoriteIds = useMemo(
+    () => (Array.isArray(rawFavoriteIds) ? rawFavoriteIds.filter((id) => typeof id === 'string') : DEFAULT_FAVORITE_SOURCE_IDS),
+    [rawFavoriteIds],
+  );
+  const savedEntries = useMemo(
+    () =>
+      Array.isArray(rawSavedEntries)
+        ? rawSavedEntries.filter(
+            (e): e is SavedArticleEntry =>
+              Boolean(e && typeof e === 'object' && e.article && typeof e.article.id === 'string'),
+          )
+        : [],
+    [rawSavedEntries],
+  );
+
+  const initialCachedArticles = useMemo(
+    () =>
+      Array.isArray(cachedStore?.articles)
+        ? cachedStore.articles.filter(
+            (a): a is NewsArticle => Boolean(a && typeof a === 'object' && typeof a.id === 'string'),
+          )
+        : [],
+    [cachedStore],
+  );
+
+  const [allArticles, setAllArticles] = useState<NewsArticle[]>(initialCachedArticles);
+  const [loading, setLoading] = useState<boolean>(initialCachedArticles.length === 0);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeReaderArticle, setActiveReaderArticle] = useState<NewsArticle | null>(null);
@@ -75,7 +100,10 @@ export default function App() {
       const migrated = window.localStorage.getItem('novine_srb_basara_v1');
       if (!migrated) {
         window.localStorage.setItem('novine_srb_basara_v1', '1');
-        setFavoriteIds((prev) => (prev.includes('kurir-basara') ? prev : ['kurir-basara', ...prev]));
+        setFavoriteIds((prev) => {
+          const safePrev = Array.isArray(prev) ? prev : DEFAULT_FAVORITE_SOURCE_IDS;
+          return safePrev.includes('kurir-basara') ? safePrev : ['kurir-basara', ...safePrev];
+        });
       }
     } catch {
       // Ignore storage errors
@@ -263,7 +291,12 @@ export default function App() {
 
   useEffect(() => {
     const sentinel = loadMoreSentinelRef.current;
-    if (!sentinel || !isFeedTab || visibleCount >= displayedArticles.length) {
+    if (
+      !sentinel ||
+      !isFeedTab ||
+      visibleCount >= displayedArticles.length ||
+      typeof IntersectionObserver === 'undefined'
+    ) {
       return;
     }
 
