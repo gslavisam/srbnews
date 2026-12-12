@@ -277,25 +277,66 @@ async function fetchSingleFeed(
   return {articles, failed: rawEntry.failed};
 }
 
+const SERBIAN_STOP_STEMS = new Set([
+  'srbija', 'srbiji', 'srbije', 'srbiju', 'srpski', 'srpska', 'srpske', 'srpsko',
+  'beogra', 'novog', 'novih', 'danas', 'sutra', 'sinoc', 'posle', 'nakon',
+  'tokom', 'prema', 'izmedj', 'protiv', 'zbog', 'kako', 'zasto', 'kolik',
+  'ovako', 'ovaj', 'ovog', 'ovoj', 'ovih', 'koji', 'koja', 'koje', 'kojih',
+  'kojim', 'kojoj', 'svoje', 'svoju', 'svojim', 'svojih', 'njegov', 'njena',
+  'njenog', 'jedan', 'jedna', 'jedno', 'jednog', 'vise', 'manje', 'velik',
+  'velika', 'veliki', 'veliko', 'malo', 'nesto', 'nista', 'svako', 'svima',
+  'mozda', 'treba', 'moze', 'mogu', 'imaju', 'nemaju', 'postao', 'postaj',
+  'rekao', 'rekla', 'izjavi', 'poruci', 'otkrio', 'otkril', 'saopst', 'najnov',
+  'uzivo', 'video', 'foto', 'vesti', 'vest', 'godin', 'mesec', 'nedelj',
+  'dana', 'sati', 'ljudi', 'svetu', 'sveta', 'drzav', 'pitanj', 'odgovo',
+  'slucaj', 'razlog', 'nacin', 'prvi', 'prva', 'prvo', 'drugi', 'druga',
+  'drugo', 'svih', 'samo', 'tako', 'onda', 'kada', 'svega', 'svemu',
+  'toga', 'tome', 'bilo', 'bila', 'bili', 'bude', 'budu', 'jeste',
+  'nije', 'nisu', 'hoce', 'nece', 'pred', 'kroz', 'pored', 'ispod',
+  'iznad', 'mora', 'moraju', 'dobio', 'dobila', 'ceka', 'cekaju', 'trazi',
+  'traze', 'ponovo', 'upravo', 'uprkos', 'kakav', 'kakva', 'kakvo',
+]);
+
+function normalizeSerbianStem(word: string): string {
+  const ascii = word
+    .toLowerCase()
+    .replace(/đ/g, 'dj')
+    .replace(/ž/g, 'z')
+    .replace(/č|ć/g, 'c')
+    .replace(/š/g, 's');
+  return ascii.length >= 7 ? ascii.slice(0, 6) : ascii;
+}
+
+function extractTopicStems(title: string): string[] {
+  const rawWords = title
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 4);
+
+  const unique = new Set<string>();
+  for (const w of rawWords) {
+    const stem = normalizeSerbianStem(w);
+    if (stem.length >= 4 && !SERBIAN_STOP_STEMS.has(stem)) {
+      unique.add(stem);
+    }
+  }
+  return Array.from(unique);
+}
+
 function computePopularityScores(articles: NewsArticle[]): NewsArticle[] {
   const now = Date.now();
-  // Count keyword overlap across distinct sources to detect trending topics
-  const tokenSourceMap = new Map<string, Set<string>>();
-
-  const extractTokens = (title: string): string[] =>
-    title
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-      .split(/\s+/)
-      .filter((w) => w.length >= 5);
+  const maxClusterAgeMs = 36 * 60 * 60 * 1000;
+  const stemSourceMap = new Map<string, Set<string>>();
 
   for (const article of articles) {
-    const tokens = extractTokens(article.title);
-    for (const token of tokens) {
-      let set = tokenSourceMap.get(token);
+    if (now - article.publishedTimestamp > maxClusterAgeMs) continue;
+    const stems = extractTopicStems(article.title);
+    for (const stem of stems) {
+      let set = stemSourceMap.get(stem);
       if (!set) {
         set = new Set();
-        tokenSourceMap.set(token, set);
+        stemSourceMap.set(stem, set);
       }
       set.add(article.sourceId);
     }
@@ -303,21 +344,29 @@ function computePopularityScores(articles: NewsArticle[]): NewsArticle[] {
 
   return articles.map((article) => {
     const ageHours = Math.max(0.1, (now - article.publishedTimestamp) / (1000 * 60 * 60));
-    const recencyScore = 100 / Math.pow(ageHours + 1.5, 1.15);
+    const recencyScore = 50 / Math.pow(ageHours + 2, 0.85);
 
-    const tokens = extractTokens(article.title);
-    let maxClusterSize = 1;
-    for (const token of tokens) {
-      const size = tokenSourceMap.get(token)?.size || 1;
-      if (size > maxClusterSize) maxClusterSize = size;
+    const stems = extractTopicStems(article.title);
+    const counts = stems
+      .map((stem) => stemSourceMap.get(stem)?.size || 1)
+      .sort((a, b) => b - a);
+
+    const c1 = counts[0] || 1;
+    const c2 = counts[1] || 1;
+    const c3 = counts[2] || 1;
+
+    let clusterBoost = 0;
+    if (c1 >= 2 && c2 >= 2) {
+      clusterBoost = (c1 - 1) * 28 + (c2 - 1) * 22 + Math.max(0, c3 - 1) * 10;
+    } else if (c1 >= 2) {
+      clusterBoost = (c1 - 1) * 8;
     }
 
-    const clusterBoost = Math.min(maxClusterSize - 1, 6) * 14;
-    const imageBoost = article.imageUrl ? 10 : 0;
+    const richnessBoost = (article.imageUrl ? 6 : 0) + (article.summary.length > 40 ? 4 : 0);
 
     return {
       ...article,
-      popularityScore: Math.round((recencyScore + clusterBoost + imageBoost) * 10) / 10,
+      popularityScore: Math.round((recencyScore + clusterBoost + richnessBoost) * 10) / 10,
     };
   });
 }

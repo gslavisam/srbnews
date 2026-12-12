@@ -66,11 +66,11 @@ function SortableSourceRow({
       >
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="font-display text-base font-semibold text-white group-hover:text-[#FF7A00] transition-colors truncate">
+            <span className="font-display text-[19px] font-semibold text-white group-hover:text-[#FF7A00] transition-colors truncate">
               {source.name}
             </span>
           </div>
-          <p className="text-xs text-neutral-400 truncate mt-0.5">
+          <p className="text-sm text-neutral-400 truncate mt-0.5">
             {source.shortName} · {source.group}
           </p>
         </div>
@@ -135,7 +135,7 @@ export function FavoritesView({
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
             Odabrane novine
           </h1>
-          <p className="mt-1 text-sm text-neutral-400">
+          <p className="mt-1 text-base text-neutral-400">
             Prevuci ručicu sa desne strane za promenu redosleda ili dodirni portal da vidiš vesti.
           </p>
         </div>

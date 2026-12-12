@@ -81,7 +81,7 @@ export function CatalogView({
             <h1 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
               Katalog izvora
             </h1>
-            <p className="mt-1 text-sm text-neutral-400">
+            <p className="mt-1 text-base text-neutral-400">
               {SOURCES_CATALOG.length} domaćih i regionalnih portala. Dodirni zvezdicu za dodavanje u Odabrane.
             </p>
           </div>
@@ -187,20 +187,20 @@ export function CatalogView({
                           className="flex-1 min-w-0 text-left group"
                         >
                           <div className="flex items-center gap-2">
-                            <span className="text-[11px] font-semibold tracking-wider text-[#FF7A00]">
+                            <span className="text-[13px] font-semibold tracking-wider text-[#FF7A00]">
                               {source.shortName}
                             </span>
                             <span className="text-neutral-600" aria-hidden="true">
                               ·
                             </span>
-                            <span className="text-[11px] text-neutral-500 font-mono-tabular">
+                            <span className="text-[13px] text-neutral-500 font-mono-tabular">
                               {source.feeds.length} {source.feeds.length === 1 ? 'feed' : 'feeda'}
                             </span>
                           </div>
-                          <h3 className="mt-1 font-display text-base font-bold text-white group-hover:text-[#FF7A00] transition-colors truncate">
+                          <h3 className="mt-1 font-display text-[19px] font-bold text-white group-hover:text-[#FF7A00] transition-colors truncate">
                             {source.name}
                           </h3>
-                          <p className="mt-1 text-xs text-neutral-400 line-clamp-2 leading-relaxed">
+                          <p className="mt-1 text-[15px] text-neutral-400 line-clamp-2 leading-relaxed">
                             {source.description}
                           </p>
                         </button>

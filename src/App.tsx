@@ -366,7 +366,7 @@ export default function App() {
                       role="tab"
                       aria-selected={active}
                       onClick={() => setCategory(cat.id)}
-                      className={`relative min-h-[44px] py-2.5 text-xs sm:text-sm font-semibold tracking-wide whitespace-nowrap shrink-0 transition-colors ${
+                      className={`relative min-h-[44px] py-2.5 text-sm sm:text-base font-semibold tracking-wide whitespace-nowrap shrink-0 transition-colors ${
                         active ? 'text-[#FF7A00]' : 'text-neutral-400 hover:text-neutral-200'
                       }`}
                     >

@@ -6,7 +6,7 @@ import {
   Plus,
   Share2,
 } from 'lucide-react';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState, type TouchEvent} from 'react';
 import {useLocalStorage} from '../hooks/useLocalStorage';
 import type {NewsArticle, ParsedArticleResponse} from '../shared/types';
 import {formatExactDateTime, formatSerbianRelativeTime} from '../utils/time';
@@ -21,46 +21,46 @@ interface ReaderModalProps {
 
 const FONT_SIZES = [
   {
-    px: 17,
-    body: 'text-[17px] leading-[1.68]',
-    h1: 'text-2xl sm:text-4xl',
-    h2: 'text-xl sm:text-2xl',
-    h3: 'text-lg',
-  },
-  {
     px: 20,
     body: 'text-[20px] leading-[1.7]',
-    h1: 'text-[26px] sm:text-4xl',
+    h1: 'text-[26px] sm:text-[38px]',
     h2: 'text-[22px] sm:text-[26px]',
     h3: 'text-[19px]',
   },
   {
-    px: 22,
-    body: 'text-[22px] leading-[1.68]',
-    h1: 'text-[28px] sm:text-[40px]',
-    h2: 'text-[24px] sm:text-[28px]',
-    h3: 'text-[21px]',
+    px: 23,
+    body: 'text-[23px] leading-[1.68]',
+    h1: 'text-[29px] sm:text-[40px]',
+    h2: 'text-[25px] sm:text-[29px]',
+    h3: 'text-[22px]',
   },
   {
     px: 25,
     body: 'text-[25px] leading-[1.64]',
-    h1: 'text-[30px] sm:text-[42px]',
-    h2: 'text-[26px] sm:text-[30px]',
-    h3: 'text-[23px]',
+    h1: 'text-[31px] sm:text-[42px]',
+    h2: 'text-[27px] sm:text-[31px]',
+    h3: 'text-[24px]',
   },
   {
     px: 28,
     body: 'text-[28px] leading-[1.6]',
-    h1: 'text-[32px] sm:text-[44px]',
-    h2: 'text-[28px] sm:text-[32px]',
-    h3: 'text-[25px]',
+    h1: 'text-[33px] sm:text-[44px]',
+    h2: 'text-[29px] sm:text-[33px]',
+    h3: 'text-[26px]',
   },
   {
     px: 31,
     body: 'text-[31px] leading-[1.58]',
-    h1: 'text-[34px] sm:text-[46px]',
-    h2: 'text-[30px] sm:text-[34px]',
-    h3: 'text-[27px]',
+    h1: 'text-[35px] sm:text-[46px]',
+    h2: 'text-[31px] sm:text-[35px]',
+    h3: 'text-[28px]',
+  },
+  {
+    px: 34,
+    body: 'text-[34px] leading-[1.55]',
+    h1: 'text-[37px] sm:text-[48px]',
+    h2: 'text-[33px] sm:text-[37px]',
+    h3: 'text-[30px]',
   },
 ] as const;
 
@@ -76,8 +76,28 @@ export function ReaderModal({
   const [loading, setLoading] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
+  const [isSwiping, setIsSwiping] = useState(false);
+  const [isClosingBySwipe, setIsClosingBySwipe] = useState(false);
+
+  const touchStartRef = useRef<{
+    x: number;
+    y: number;
+    time: number;
+    locked: 'none' | 'horizontal' | 'vertical';
+  } | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    setSwipeOffsetX(0);
+    setIsSwiping(false);
+    setIsClosingBySwipe(false);
+    touchStartRef.current = null;
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+
     if (!article) {
       setParsed(null);
       return;
@@ -143,6 +163,14 @@ export function ReaderModal({
     };
   }, [article, onClose]);
 
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
+
   if (!article) return null;
 
   const displayImage = (!imgFailed && (article.imageUrl || parsed?.leadImage)) || null;
@@ -150,6 +178,78 @@ export function ReaderModal({
   const safeStep = Math.min(Math.max(fontStep, 0), FONT_SIZES.length - 1);
   const activeFont = FONT_SIZES[safeStep];
   const textSizeClass = activeFont.body;
+
+  const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
+    if (isClosingBySwipe || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    touchStartRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      time: Date.now(),
+      locked: 'none',
+    };
+  };
+
+  const handleTouchMove = (e: TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    if (!start || isClosingBySwipe || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+
+    if (start.locked === 'none') {
+      if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+      if (dx > 12 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+        start.locked = 'horizontal';
+        setIsSwiping(true);
+      } else {
+        start.locked = 'vertical';
+        return;
+      }
+    }
+
+    if (start.locked === 'horizontal') {
+      setSwipeOffsetX(Math.max(0, dx));
+    }
+  };
+
+  const finishSwipe = () => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || start.locked !== 'horizontal') {
+      setIsSwiping(false);
+      setSwipeOffsetX(0);
+      return;
+    }
+
+    const elapsed = Math.max(1, Date.now() - start.time);
+    const velocity = swipeOffsetX / elapsed;
+    const threshold =
+      typeof window !== 'undefined' ? Math.min(115, window.innerWidth * 0.28) : 110;
+    const shouldClose = swipeOffsetX >= threshold || (swipeOffsetX >= 52 && velocity >= 0.45);
+
+    setIsSwiping(false);
+
+    if (shouldClose) {
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (reducedMotion) {
+        setSwipeOffsetX(0);
+        onClose();
+        return;
+      }
+      setIsClosingBySwipe(true);
+      setSwipeOffsetX(typeof window !== 'undefined' ? window.innerWidth : 480);
+      closeTimerRef.current = window.setTimeout(() => {
+        setIsClosingBySwipe(false);
+        setSwipeOffsetX(0);
+        onClose();
+      }, 170);
+    } else {
+      setSwipeOffsetX(0);
+    }
+  };
 
   const handleShare = async () => {
     try {
@@ -168,14 +268,52 @@ export function ReaderModal({
     }
   };
 
+  const backdropOpacity =
+    swipeOffsetX > 0 && typeof window !== 'undefined'
+      ? Math.max(0.1, 1 - swipeOffsetX / Math.max(320, window.innerWidth))
+      : 1;
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-black overflow-y-auto"
+      className="fixed inset-0 z-50 overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label="Čist režim čitanja"
     >
-      <header className="sticky top-0 z-20 h-14 bg-black/90 backdrop-blur-md border-b border-white/[0.08]">
+      <div
+        aria-hidden="true"
+        style={{opacity: backdropOpacity}}
+        className={`absolute inset-0 bg-black/75 ${
+          isSwiping ? '' : 'transition-opacity duration-200'
+        }`}
+      />
+
+      {swipeOffsetX > 18 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 z-10 w-10 h-10 rounded-full bg-[#161616]/95 border border-white/15 flex items-center justify-center text-[#FF7A00] shadow-lg"
+        >
+          <ArrowLeft className="w-5 h-5" />
+        </div>
+      )}
+
+      <div
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={finishSwipe}
+        onTouchCancel={finishSwipe}
+        style={{
+          transform: swipeOffsetX > 0 ? `translate3d(${swipeOffsetX}px, 0, 0)` : undefined,
+        }}
+        className={`relative z-20 h-full w-full bg-black overflow-y-auto overscroll-y-contain touch-pan-y ${
+          swipeOffsetX > 0 ? 'shadow-2xl border-l border-white/10' : ''
+        } ${
+          isSwiping
+            ? 'transition-none'
+            : 'transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]'
+        }`}
+      >
+        <header className="sticky top-0 z-20 h-14 bg-black/90 backdrop-blur-md border-b border-white/[0.08]">
         <div className="max-w-3xl mx-auto h-full px-3 sm:px-6 flex items-center justify-between gap-2">
           <button
             type="button"
@@ -249,7 +387,7 @@ export function ReaderModal({
       )}
 
       <main className="max-w-3xl mx-auto px-4 sm:px-6 pt-6 pb-20">
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="font-semibold tracking-wider text-[#FF7A00]">
             {article.sourceShortName}
           </span>
@@ -269,7 +407,7 @@ export function ReaderModal({
           {displayTitle}
         </h1>
 
-        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-neutral-400">
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-neutral-400">
           {parsed?.byline && <span>{parsed.byline}</span>}
           {parsed?.byline && (
             <span className="text-neutral-600" aria-hidden="true">
@@ -385,6 +523,7 @@ export function ReaderModal({
           </div>
         )}
       </main>
+      </div>
     </div>
   );
 }

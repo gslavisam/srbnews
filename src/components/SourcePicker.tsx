@@ -137,8 +137,8 @@ export function SourcePicker({
             }`}
           >
             <div className="min-w-0">
-              <div className="text-sm font-semibold truncate">{allLabel}</div>
-              <div className="text-xs text-neutral-500 font-mono-tabular">
+              <div className="text-base font-semibold truncate">{allLabel}</div>
+              <div className="text-sm text-neutral-500 font-mono-tabular">
                 {sources.length} {sources.length === 1 ? 'izvor' : 'izvora'}
               </div>
             </div>
@@ -147,7 +147,7 @@ export function SourcePicker({
         )}
 
         {filteredSources.length === 0 ? (
-          <div className="px-4 py-6 text-center text-sm text-neutral-500">
+          <div className="px-4 py-6 text-center text-base text-neutral-500">
             Nema izvora za „{filterText}“
           </div>
         ) : (
@@ -160,13 +160,13 @@ export function SourcePicker({
                 role="option"
                 aria-selected={active}
                 onClick={() => handleChoose(src.id)}
-                className={`w-full min-h-[50px] px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors ${
+                className={`w-full min-h-[52px] px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors ${
                   active ? 'bg-[#FF7A00]/10 text-[#FF7A00]' : 'text-neutral-200 hover:bg-white/[0.04]'
                 }`}
               >
                 <div className="min-w-0">
-                  <div className="text-sm font-medium truncate">{src.name}</div>
-                  <div className="text-xs text-neutral-500 truncate">{src.group}</div>
+                  <div className="text-base font-medium truncate">{src.name}</div>
+                  <div className="text-sm text-neutral-500 truncate">{src.group}</div>
                 </div>
                 {active && <Check className="w-4 h-4 text-[#FF7A00] shrink-0" />}
               </button>
@@ -185,7 +185,7 @@ export function SourcePicker({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label="Filtriraj vesti po izvoru"
-        className={`w-full min-h-[44px] px-3.5 rounded-xl bg-[#161616] border text-xs font-medium inline-flex items-center justify-between gap-2 transition-colors focus:outline-none focus:border-[#FF7A00] ${
+        className={`w-full min-h-[44px] px-3.5 rounded-xl bg-[#161616] border text-sm font-medium inline-flex items-center justify-between gap-2 transition-colors focus:outline-none focus:border-[#FF7A00] ${
           selectedSource
             ? 'border-[#FF7A00]/60 text-[#FF7A00]'
             : 'border-white/[0.08] text-neutral-200 hover:border-white/20'

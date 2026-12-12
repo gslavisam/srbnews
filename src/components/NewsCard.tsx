@@ -71,7 +71,7 @@ export function NewsCard({
               </div>
             )}
 
-            <span className="absolute top-3.5 left-3.5 rounded-md bg-black/75 backdrop-blur-sm px-2.5 py-1 text-[11px] font-mono-tabular font-medium text-white/95">
+            <span className="absolute top-3.5 left-3.5 rounded-md bg-black/75 backdrop-blur-sm px-2.5 py-1 text-[13px] font-mono-tabular font-medium text-white/95">
               {relTime}
             </span>
           </button>
@@ -79,7 +79,7 @@ export function NewsCard({
           <div className="lg:col-span-5 flex flex-col justify-between p-5 sm:p-6">
             <div>
               <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-xs min-w-0">
+                <div className="flex items-center gap-2 text-sm min-w-0">
                   {typeof rank === 'number' && (
                     <span className="font-mono-tabular font-bold text-white/60">
                       {String(rank).padStart(2, '0')}.
@@ -111,19 +111,19 @@ export function NewsCard({
                 onClick={() => onOpen(article)}
                 className="mt-2.5 block text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF7A00] rounded-sm"
               >
-                <h2 className="font-display text-[22px] sm:text-[26px] font-bold leading-snug text-white group-hover:text-[#FF7A00] transition-colors [text-wrap:balance]">
+                <h2 className="font-display text-[25px] sm:text-[29px] font-bold leading-snug text-white group-hover:text-[#FF7A00] transition-colors [text-wrap:balance]">
                   {article.title}
                 </h2>
               </button>
 
               {article.summary && (
-                <p className="mt-3 text-[16px] leading-relaxed text-neutral-400 line-clamp-3">
+                <p className="mt-3 text-[19px] leading-relaxed text-neutral-400 line-clamp-3">
                   {article.summary}
                 </p>
               )}
             </div>
 
-            <div className="mt-5 pt-4 border-t border-white/[0.06] flex items-center justify-between text-xs text-neutral-400">
+            <div className="mt-5 pt-4 border-t border-white/[0.06] flex items-center justify-between text-sm text-neutral-400">
               <span className="truncate">{article.sourceName}</span>
               <button
                 type="button"
@@ -171,13 +171,13 @@ export function NewsCard({
             <div className="flex justify-end">
               <Newspaper className="w-5 h-5 text-[#FF7A00]/50" />
             </div>
-            <p className="text-xs leading-relaxed text-neutral-400 line-clamp-3">
+            <p className="text-[15px] leading-relaxed text-neutral-400 line-clamp-3">
               {article.summary || article.sourceName}
             </p>
           </div>
         )}
 
-        <span className="absolute top-3 left-3 rounded-md bg-black/75 backdrop-blur-sm px-2 py-0.5 text-[11px] font-mono-tabular font-medium text-white/95">
+        <span className="absolute top-3 left-3 rounded-md bg-black/75 backdrop-blur-sm px-2 py-0.5 text-[13px] font-mono-tabular font-medium text-white/95">
           {relTime}
         </span>
       </button>
@@ -189,20 +189,20 @@ export function NewsCard({
             onClick={() => onOpen(article)}
             className="block w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF7A00] rounded-sm"
           >
-            <h3 className="font-display text-[19px] font-bold leading-snug text-white group-hover:text-[#FF7A00] transition-colors line-clamp-3 [text-wrap:balance]">
+            <h3 className="font-display text-[22px] font-bold leading-snug text-white group-hover:text-[#FF7A00] transition-colors line-clamp-3 [text-wrap:balance]">
               {article.title}
             </h3>
           </button>
 
           {showImage && article.summary && (
-            <p className="mt-2 text-[14px] leading-relaxed text-neutral-400 line-clamp-2">
+            <p className="mt-2 text-[17px] leading-relaxed text-neutral-400 line-clamp-2">
               {article.summary}
             </p>
           )}
         </div>
 
         <div className="mt-3.5 pt-3 border-t border-white/[0.06] flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs min-w-0">
+          <div className="flex items-center gap-2 text-sm min-w-0">
             {typeof rank === 'number' && (
               <span className="font-mono-tabular font-bold text-neutral-400">
                 {String(rank).padStart(2, '0')}.
