@@ -1,6 +1,5 @@
 import {
   Bookmark,
-  ChevronDown,
   Flame,
   LayoutGrid,
   Newspaper,
@@ -16,6 +15,7 @@ import {NewsCard} from './components/NewsCard';
 import {OfflineIndicator} from './components/OfflineIndicator';
 import {PWAInstallButton} from './components/PWAInstallButton';
 import {ReaderModal} from './components/ReaderModal';
+import {SourcePicker} from './components/SourcePicker';
 import {useLocalStorage} from './hooks/useLocalStorage';
 import {DEFAULT_FAVORITE_SOURCE_IDS, NEWS_CATEGORIES, SOURCES_CATALOG} from './shared/sources';
 import type {
@@ -429,32 +429,18 @@ export default function App() {
                   </button>
                 </div>
 
-                <div className="relative min-w-[180px] sm:min-w-[210px]">
-                  <select
-                    value={selectedSourceId || ''}
-                    onChange={(e) => setSelectedSourceId(e.target.value || null)}
-                    aria-label="Filtriraj vesti po izvoru"
-                    className={`w-full appearance-none h-[44px] pl-3.5 pr-9 rounded-xl bg-[#161616] border text-xs font-medium transition-colors focus:outline-none focus:border-[#FF7A00] ${
-                      selectedSourceId
-                        ? 'border-[#FF7A00]/60 text-[#FF7A00]'
-                        : 'border-white/[0.08] text-neutral-200'
-                    }`}
-                  >
-                    <option value="" className="bg-[#161616] text-neutral-200">
-                      {feedScope === 'favorites'
-                        ? 'Svi odabrani izvori'
-                        : feedScope === 'saved'
-                          ? 'Svi sačuvani izvori'
-                          : 'Svi izvori'}
-                    </option>
-                    {dropdownSources.map((src) => (
-                      <option key={src.id} value={src.id} className="bg-[#161616] text-white">
-                        {src.name}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="w-4 h-4 text-neutral-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
-                </div>
+                <SourcePicker
+                  sources={dropdownSources}
+                  selectedSourceId={selectedSourceId}
+                  onSelectSource={setSelectedSourceId}
+                  allLabel={
+                    feedScope === 'favorites'
+                      ? 'Svi odabrani izvori'
+                      : feedScope === 'saved'
+                        ? 'Svi sačuvani izvori'
+                        : 'Svi izvori'
+                  }
+                />
               </div>
 
               <div className="relative w-full md:w-72">
