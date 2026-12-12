@@ -145,7 +145,7 @@ export function ReaderModal({
 
   if (!article) return null;
 
-  const displayImage = (!imgFailed && (parsed?.leadImage || article.imageUrl)) || null;
+  const displayImage = (!imgFailed && (article.imageUrl || parsed?.leadImage)) || null;
   const displayTitle = parsed?.title || article.title;
   const safeStep = Math.min(Math.max(fontStep, 0), FONT_SIZES.length - 1);
   const activeFont = FONT_SIZES[safeStep];

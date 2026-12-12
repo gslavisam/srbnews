@@ -1,19 +1,24 @@
-import {ExternalLink, Search, Star, X} from 'lucide-react';
-import {useMemo, useState} from 'react';
+import {Download, ExternalLink, Search, Star, Upload, X} from 'lucide-react';
+import {useMemo, useRef, useState, type ChangeEvent} from 'react';
 import {SOURCES_CATALOG, SOURCE_GROUPS} from '../shared/sources';
+import {buildCatalogOpml, parseOpmlMatchingSourceIds} from '../utils/opml';
 
 interface CatalogViewProps {
   favoriteIds: string[];
   onToggleFavorite: (sourceId: string) => void;
   onSelectSource: (sourceId: string) => void;
+  onImportFavorites: (matchedIds: string[]) => number;
 }
 
 export function CatalogView({
   favoriteIds,
   onToggleFavorite,
   onSelectSource,
+  onImportFavorites,
 }: CatalogViewProps) {
   const [query, setQuery] = useState('');
+  const [opmlNotice, setOpmlNotice] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const favSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
 
   const filteredSources = useMemo(() => {
@@ -28,39 +33,125 @@ export function CatalogView({
     );
   }, [query]);
 
+  const handleExportOpml = () => {
+    const opml = buildCatalogOpml();
+    const blob = new Blob([opml], {type: 'text/x-opml+xml;charset=utf-8'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'serbian-news-izvori.opml';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    setOpmlNotice(`Preuzet OPML fajl sa ${SOURCES_CATALOG.length} izvora.`);
+  };
+
+  const handleImportOpmlFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const xml = await file.text();
+      const {matchedIds, totalOutlines} = parseOpmlMatchingSourceIds(xml);
+      if (matchedIds.length === 0) {
+        setOpmlNotice(
+          totalOutlines > 0
+            ? 'Nijedan portal iz OPML fajla nije prepoznat u katalogu.'
+            : 'Izabrani fajl ne sadrži validne OPML izvore.',
+        );
+        return;
+      }
+      const addedCount = onImportFavorites(matchedIds);
+      setOpmlNotice(
+        addedCount > 0
+          ? `Uvezeno ${matchedIds.length} portala (${addedCount} novih dodato u Odabrane).`
+          : `Svih ${matchedIds.length} prepoznatih portala već su u Odabranim.`,
+      );
+    } catch {
+      setOpmlNotice('Greška pri čitanju OPML fajla.');
+    }
+  };
+
   return (
     <section className="space-y-7">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-white/[0.08] pb-4">
-        <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
-            Katalog izvora
-          </h1>
-          <p className="mt-1 text-sm text-neutral-400">
-            Svi srpski portali grupisani po tipu. Dodirni zvezdicu za dodavanje u Odabrane.
-          </p>
+      <div className="flex flex-col gap-4 border-b border-white/[0.08] pb-4">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+          <div>
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
+              Katalog izvora
+            </h1>
+            <p className="mt-1 text-sm text-neutral-400">
+              {SOURCES_CATALOG.length} domaćih i regionalnih portala. Dodirni zvezdicu za dodavanje u Odabrane.
+            </p>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportOpml}
+                className="min-h-[44px] px-3.5 inline-flex items-center justify-center gap-2 rounded-xl bg-[#161616] border border-white/10 text-xs font-medium text-neutral-200 hover:text-white hover:border-white/25 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Download className="w-4 h-4 text-[#FF7A00]" />
+                Preuzmi OPML
+              </button>
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="min-h-[44px] px-3.5 inline-flex items-center justify-center gap-2 rounded-xl bg-[#161616] border border-white/10 text-xs font-medium text-neutral-200 hover:text-white hover:border-white/25 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Upload className="w-4 h-4 text-[#FF7A00]" />
+                Uvezi OPML
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".opml,.xml,text/xml,application/xml"
+                onChange={handleImportOpmlFile}
+                className="hidden"
+                aria-label="Uvezi OPML fajl"
+              />
+            </div>
+
+            <div className="relative w-full sm:w-64">
+              <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Pretraži portale..."
+                aria-label="Pretraži portale u katalogu"
+                className="w-full h-11 pl-10 pr-10 rounded-xl bg-[#161616] border border-white/10 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#FF7A00]"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label="Obriši pretragu"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center text-neutral-400 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
         </div>
 
-        <div className="relative w-full sm:w-72">
-          <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Pretraži portale..."
-            aria-label="Pretraži portale u katalogu"
-            className="w-full h-11 pl-10 pr-10 rounded-xl bg-[#161616] border border-white/10 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#FF7A00]"
-          />
-          {query && (
+        {opmlNotice && (
+          <div className="flex items-center justify-between gap-3 rounded-xl bg-[#161616] border border-[#FF7A00]/35 px-4 py-2.5 text-xs text-neutral-200">
+            <span>{opmlNotice}</span>
             <button
               type="button"
-              onClick={() => setQuery('')}
-              aria-label="Obriši pretragu"
-              className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center text-neutral-400 hover:text-white"
+              onClick={() => setOpmlNotice(null)}
+              aria-label="Zatvori obaveštenje"
+              className="text-neutral-400 hover:text-white p-1"
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5" />
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       {filteredSources.length === 0 ? (

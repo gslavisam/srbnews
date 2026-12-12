@@ -1,5 +1,5 @@
 import {Bookmark, Newspaper} from 'lucide-react';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import type {NewsArticle} from '../shared/types';
 import {formatSerbianRelativeTime} from '../utils/time';
 
@@ -9,6 +9,7 @@ interface NewsCardProps {
   isSaved: boolean;
   onToggleSave: (article: NewsArticle) => void;
   featured?: boolean;
+  priority?: boolean;
   rank?: number;
 }
 
@@ -18,9 +19,17 @@ export function NewsCard({
   isSaved,
   onToggleSave,
   featured = false,
+  priority = false,
   rank,
 }: NewsCardProps) {
   const [imgFailed, setImgFailed] = useState(false);
+  const [imgLoaded, setImgLoaded] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+    setImgLoaded(false);
+  }, [article.id]);
+
   const showImage = Boolean(article.imageUrl) && !imgFailed;
   const relTime = formatSerbianRelativeTime(article.publishedTimestamp);
 
@@ -35,13 +44,21 @@ export function NewsCard({
           >
             {showImage ? (
               <>
+                {!imgLoaded && (
+                  <div className="absolute inset-0 bg-[#1B1B1B] animate-pulse" aria-hidden="true" />
+                )}
                 <img
                   src={article.imageUrl!}
                   alt={article.title}
                   loading="eager"
+                  decoding="async"
+                  fetchPriority="high"
                   referrerPolicy="no-referrer"
+                  onLoad={() => setImgLoaded(true)}
                   onError={() => setImgFailed(true)}
-                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                  className={`h-full w-full object-cover transition-all duration-300 group-hover:scale-[1.02] ${
+                    imgLoaded ? 'opacity-100' : 'opacity-0'
+                  }`}
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-black/40" />
               </>
@@ -131,13 +148,21 @@ export function NewsCard({
       >
         {showImage ? (
           <>
+            {!imgLoaded && (
+              <div className="absolute inset-0 bg-[#1B1B1B] animate-pulse" aria-hidden="true" />
+            )}
             <img
               src={article.imageUrl!}
               alt={article.title}
-              loading="lazy"
+              loading={priority ? 'eager' : 'lazy'}
+              decoding="async"
+              fetchPriority={priority ? 'high' : 'auto'}
               referrerPolicy="no-referrer"
+              onLoad={() => setImgLoaded(true)}
               onError={() => setImgFailed(true)}
-              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+              className={`h-full w-full object-cover transition-all duration-300 group-hover:scale-[1.03] ${
+                imgLoaded ? 'opacity-100' : 'opacity-0'
+              }`}
             />
             <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/35" />
           </>

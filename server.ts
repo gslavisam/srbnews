@@ -5,7 +5,7 @@ import path from 'node:path';
 import {SOURCES_CATALOG} from './src/shared/sources.ts';
 import type {NewsCategory} from './src/shared/types.ts';
 import {extractReadableArticle, isAllowedArticleUrl} from './src/server/readabilityService.ts';
-import {getAggregatedNews} from './src/server/rssService.ts';
+import {getAggregatedNews, warmAllFeeds} from './src/server/rssService.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
@@ -37,16 +37,18 @@ async function startServer() {
           : 'SVE';
 
       const sort = req.query.sort === 'popular' ? 'popular' : 'latest';
-      const limit = Number(req.query.limit || 90);
+      const limit = Number(req.query.limit || 400);
+      const forceRefresh = req.query.refresh === '1';
 
       const data = await getAggregatedNews({
         sourceIds: sourceIds.length > 0 ? sourceIds : undefined,
         category: rawCategory,
         sort,
-        limit: Number.isFinite(limit) ? limit : 90,
+        limit: Number.isFinite(limit) ? limit : 400,
+        forceRefresh,
       });
 
-      res.setHeader('Cache-Control', 'public, s-maxage=300, max-age=120');
+      res.setHeader('Cache-Control', 'public, s-maxage=180, max-age=60');
       res.json(data);
     } catch (error) {
       console.error('Error in /api/news:', error);
@@ -103,6 +105,7 @@ async function startServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Serbian News server listening on http://0.0.0.0:${PORT}`);
+    warmAllFeeds();
   });
 }
 

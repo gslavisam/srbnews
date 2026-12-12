@@ -10,6 +10,7 @@ export type NewsCategory =
 
 export type SourceGroup =
   | 'Dnevne / Portali'
+  | 'Istraživački & Region'
   | 'Sportski'
   | 'Ekonomski'
   | 'Tehnologija'

@@ -114,6 +114,20 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
     return cached.data;
   }
 
+  if (validUrl.hostname === 'news.google.com') {
+    return {
+      title: '',
+      byline: null,
+      siteName: 'Bloomberg Adria Srbija',
+      publishedTime: null,
+      leadImage: null,
+      excerpt: null,
+      blocks: [],
+      url: validUrl.toString(),
+      fallbackOnly: true,
+    };
+  }
+
   let currentUrl: URL = validUrl;
   let response: Response | null = null;
 

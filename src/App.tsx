@@ -1,5 +1,6 @@
 import {
   Bookmark,
+  ChevronDown,
   Flame,
   LayoutGrid,
   Newspaper,
@@ -8,7 +9,7 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import {useCallback, useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {CatalogView} from './components/CatalogView';
 import {FavoritesView} from './components/FavoritesView';
 import {NewsCard} from './components/NewsCard';
@@ -33,12 +34,21 @@ interface SavedArticleEntry {
   savedAt: number;
 }
 
+interface CachedFeedStore {
+  articles: NewsArticle[];
+  fetchedAt: number;
+}
+
+const CLIENT_STALE_MS = 2 * 60 * 1000;
+const INITIAL_VISIBLE_COUNT = 19;
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('najnovije');
   const [category, setCategory] = useState<NewsCategory>('SVE');
   const [feedScope, setFeedScope] = useState<FeedScope>('favorites');
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [visibleCount, setVisibleCount] = useState<number>(INITIAL_VISIBLE_COUNT);
 
   const [favoriteIds, setFavoriteIds] = useLocalStorage<string[]>(
     'novine_srb_favorites_v1',
@@ -48,16 +58,17 @@ export default function App() {
     'novine_srb_saved_v1',
     [],
   );
-  const [cachedFeed, setCachedFeed] = useLocalStorage<NewsArticle[]>(
-    'novine_srb_cached_feed_v1',
-    [],
+  const [cachedStore, setCachedStore] = useLocalStorage<CachedFeedStore>(
+    'novine_srb_feed_store_v2',
+    {articles: [], fetchedAt: 0},
   );
 
-  const [articles, setArticles] = useState<NewsArticle[]>(cachedFeed);
-  const [loading, setLoading] = useState<boolean>(cachedFeed.length === 0);
+  const [allArticles, setAllArticles] = useState<NewsArticle[]>(cachedStore.articles);
+  const [loading, setLoading] = useState<boolean>(cachedStore.articles.length === 0);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeReaderArticle, setActiveReaderArticle] = useState<NewsArticle | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     try {
@@ -86,28 +97,18 @@ export default function App() {
 
   const fetchNews = useCallback(
     async (isManualRefresh = false) => {
-      if (feedScope === 'saved' && !selectedSourceId) {
-        setLoading(false);
-        return;
-      }
-
       if (isManualRefresh) {
         setRefreshing(true);
-      } else if (articles.length === 0) {
+      } else if (allArticles.length === 0) {
         setLoading(true);
       }
       setErrorMsg(null);
 
       try {
         const params = new URLSearchParams();
-        params.set('category', category);
-        params.set('sort', sortMode);
-        params.set('limit', '90');
-
-        if (selectedSourceId) {
-          params.set('sources', selectedSourceId);
-        } else if (feedScope === 'favorites' && favoriteIds.length > 0) {
-          params.set('sources', favoriteIds.join(','));
+        params.set('limit', '600');
+        if (isManualRefresh) {
+          params.set('refresh', '1');
         }
 
         const res = await fetch(`/api/news?${params.toString()}`);
@@ -115,14 +116,15 @@ export default function App() {
           throw new Error('Greška pri učitavanju vesti');
         }
         const data = (await res.json()) as NewsApiResponse;
-        setArticles(data.articles);
-        if (!selectedSourceId && category === 'SVE' && data.articles.length > 0) {
-          setCachedFeed(data.articles.slice(0, 60));
+        if (data.articles.length > 0) {
+          setAllArticles(data.articles);
+          setCachedStore({
+            articles: data.articles,
+            fetchedAt: Date.now(),
+          });
         }
       } catch {
-        if (articles.length === 0 && cachedFeed.length > 0) {
-          setArticles(cachedFeed);
-        } else if (articles.length === 0) {
+        if (allArticles.length === 0) {
           setErrorMsg('Nije moguće preuzeti vesti. Proveri internet konekciju i pokušaj ponovo.');
         }
       } finally {
@@ -130,23 +132,21 @@ export default function App() {
         setRefreshing(false);
       }
     },
-    [
-      articles.length,
-      cachedFeed,
-      category,
-      favoriteIds,
-      feedScope,
-      selectedSourceId,
-      setCachedFeed,
-      sortMode,
-    ],
+    [allArticles.length, setCachedStore],
   );
 
   useEffect(() => {
-    if (isFeedTab) {
-      fetchNews(false);
+    const isStale = Date.now() - cachedStore.fetchedAt > CLIENT_STALE_MS;
+    if (allArticles.length === 0 || isStale) {
+      void fetchNews(false);
     }
-  }, [isFeedTab, category, sortMode, feedScope, selectedSourceId, favoriteIds, fetchNews]);
+    // Run once on initial mount (SWR background refresh if stale)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_COUNT);
+  }, [activeTab, category, feedScope, selectedSourceId, searchQuery]);
 
   const handleToggleFavorite = (sourceId: string) => {
     setFavoriteIds((prev) =>
@@ -176,18 +176,44 @@ export default function App() {
   const handleSelectSourceFromDirectory = (sourceId: string) => {
     setSelectedSourceId(sourceId);
     setCategory('SVE');
-    setFeedScope('all');
+    setFeedScope(favoriteIds.includes(sourceId) ? 'favorites' : 'all');
     setActiveTab('najnovije');
     window.scrollTo({top: 0, behavior: 'smooth'});
   };
 
+  const dropdownSources = useMemo(() => {
+    if (feedScope === 'favorites') {
+      return favoriteIds
+        .map((id) => sourceById.get(id))
+        .filter((s): s is NonNullable<typeof s> => Boolean(s));
+    }
+    if (feedScope === 'saved') {
+      const seen = new Set<string>();
+      const list: Array<NonNullable<ReturnType<typeof sourceById.get>>> = [];
+      for (const entry of savedEntries) {
+        if (!seen.has(entry.article.sourceId)) {
+          seen.add(entry.article.sourceId);
+          const meta = sourceById.get(entry.article.sourceId);
+          if (meta) list.push(meta);
+        }
+      }
+      return list;
+    }
+    return SOURCES_CATALOG;
+  }, [favoriteIds, feedScope, savedEntries, sourceById]);
+
   const displayedArticles = useMemo(() => {
     let base: NewsArticle[] =
-      feedScope === 'saved' && !selectedSourceId
-        ? savedEntries.map((e) => e.article)
-        : articles;
+      feedScope === 'saved' ? savedEntries.map((e) => e.article) : allArticles;
 
-    if (feedScope === 'saved' && category !== 'SVE') {
+    if (selectedSourceId) {
+      base = base.filter((a) => a.sourceId === selectedSourceId);
+    } else if (feedScope === 'favorites' && favoriteIds.length > 0) {
+      const favSet = new Set(favoriteIds);
+      base = base.filter((a) => favSet.has(a.sourceId));
+    }
+
+    if (category !== 'SVE') {
       base = base.filter((a) => a.category === category);
     }
 
@@ -202,10 +228,48 @@ export default function App() {
       );
     }
 
-    return base;
-  }, [articles, category, feedScope, savedEntries, searchQuery, selectedSourceId]);
+    const sorted = [...base];
+    if (sortMode === 'popular') {
+      sorted.sort((a, b) => b.popularityScore - a.popularityScore);
+    } else {
+      sorted.sort((a, b) => b.publishedTimestamp - a.publishedTimestamp);
+    }
 
-  const activeSourceMeta = selectedSourceId ? sourceById.get(selectedSourceId) : null;
+    return sorted;
+  }, [
+    allArticles,
+    category,
+    favoriteIds,
+    feedScope,
+    savedEntries,
+    searchQuery,
+    selectedSourceId,
+    sortMode,
+  ]);
+
+  const visibleArticles = useMemo(
+    () => displayedArticles.slice(0, visibleCount),
+    [displayedArticles, visibleCount],
+  );
+
+  useEffect(() => {
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || !isFeedTab || visibleCount >= displayedArticles.length) {
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleCount((prev) => prev + 18);
+        }
+      },
+      {rootMargin: '400px'},
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [displayedArticles.length, isFeedTab, visibleCount]);
 
   const navItems: Array<{id: ActiveTab; label: string; icon: typeof Newspaper}> = [
     {id: 'najnovije', label: 'Najnovije', icon: Newspaper},
@@ -307,62 +371,81 @@ export default function App() {
               </div>
             </div>
 
-            {/* Feed Scope & Search Toolbar */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                {activeSourceMeta ? (
-                  <div className="inline-flex items-center gap-2 rounded-xl bg-[#161616] border border-[#FF7A00]/40 px-3 py-1.5 min-h-[40px]">
-                    <span className="text-xs font-semibold text-[#FF7A00]">
-                      {activeSourceMeta.shortName}
-                    </span>
-                    <span className="text-xs text-neutral-200">{activeSourceMeta.name}</span>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedSourceId(null)}
-                      aria-label="Ukloni filter portala"
-                      className="ml-1 text-neutral-400 hover:text-white"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                ) : (
-                  <div className="inline-flex items-center p-1 rounded-xl bg-[#161616] border border-white/[0.08]">
-                    <button
-                      type="button"
-                      onClick={() => setFeedScope('favorites')}
-                      className={`px-3 py-1.5 min-h-[34px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                        feedScope === 'favorites'
-                          ? 'bg-[#FF7A00] text-black font-semibold'
-                          : 'text-neutral-400 hover:text-white'
-                      }`}
-                    >
-                      Odabrane ({favoriteIds.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFeedScope('all')}
-                      className={`px-3 py-1.5 min-h-[34px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                        feedScope === 'all'
-                          ? 'bg-[#FF7A00] text-black font-semibold'
-                          : 'text-neutral-400 hover:text-white'
-                      }`}
-                    >
-                      Svi portali ({SOURCES_CATALOG.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFeedScope('saved')}
-                      className={`px-3 py-1.5 min-h-[34px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
-                        feedScope === 'saved'
-                          ? 'bg-[#FF7A00] text-black font-semibold'
-                          : 'text-neutral-400 hover:text-white'
-                      }`}
-                    >
-                      <Bookmark className="w-3.5 h-3.5" />
-                      Sačuvano ({savedEntries.length})
-                    </button>
-                  </div>
-                )}
+            {/* Feed Scope, Source Selector & Search Toolbar */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="inline-flex items-center p-1 rounded-xl bg-[#161616] border border-white/[0.08]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFeedScope('favorites');
+                      setSelectedSourceId(null);
+                    }}
+                    className={`px-3 py-1.5 min-h-[36px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                      feedScope === 'favorites'
+                        ? 'bg-[#FF7A00] text-black font-semibold'
+                        : 'text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    Odabrane ({favoriteIds.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFeedScope('all');
+                      setSelectedSourceId(null);
+                    }}
+                    className={`px-3 py-1.5 min-h-[36px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                      feedScope === 'all'
+                        ? 'bg-[#FF7A00] text-black font-semibold'
+                        : 'text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    Svi portali ({SOURCES_CATALOG.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFeedScope('saved');
+                      setSelectedSourceId(null);
+                    }}
+                    className={`px-3 py-1.5 min-h-[36px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                      feedScope === 'saved'
+                        ? 'bg-[#FF7A00] text-black font-semibold'
+                        : 'text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    <Bookmark className="w-3.5 h-3.5" />
+                    Sačuvano ({savedEntries.length})
+                  </button>
+                </div>
+
+                <div className="relative min-w-[180px] sm:min-w-[210px]">
+                  <select
+                    value={selectedSourceId || ''}
+                    onChange={(e) => setSelectedSourceId(e.target.value || null)}
+                    aria-label="Filtriraj vesti po izvoru"
+                    className={`w-full appearance-none h-[44px] pl-3.5 pr-9 rounded-xl bg-[#161616] border text-xs font-medium transition-colors focus:outline-none focus:border-[#FF7A00] ${
+                      selectedSourceId
+                        ? 'border-[#FF7A00]/60 text-[#FF7A00]'
+                        : 'border-white/[0.08] text-neutral-200'
+                    }`}
+                  >
+                    <option value="" className="bg-[#161616] text-neutral-200">
+                      {feedScope === 'favorites'
+                        ? 'Svi odabrani izvori'
+                        : feedScope === 'saved'
+                          ? 'Svi sačuvani izvori'
+                          : 'Svi izvori'}
+                    </option>
+                    {dropdownSources.map((src) => (
+                      <option key={src.id} value={src.id} className="bg-[#161616] text-white">
+                        {src.name}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-4 h-4 text-neutral-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                </div>
               </div>
 
               <div className="relative w-full md:w-72">
@@ -435,27 +518,41 @@ export default function App() {
               <div className="space-y-5">
                 {/* Featured Lead Card */}
                 <NewsCard
-                  article={displayedArticles[0]}
+                  article={visibleArticles[0]}
                   onOpen={setActiveReaderArticle}
-                  isSaved={savedMap.has(displayedArticles[0].id)}
+                  isSaved={savedMap.has(visibleArticles[0].id)}
                   onToggleSave={(art) => handleToggleSaveArticle(art)}
                   featured
+                  priority
                   rank={activeTab === 'najcitanije' ? 1 : undefined}
                 />
 
                 {/* Grid of Remaining Articles */}
-                {displayedArticles.length > 1 && (
+                {visibleArticles.length > 1 && (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                    {displayedArticles.slice(1).map((article, idx) => (
+                    {visibleArticles.slice(1).map((article, idx) => (
                       <NewsCard
                         key={article.id}
                         article={article}
                         onOpen={setActiveReaderArticle}
                         isSaved={savedMap.has(article.id)}
                         onToggleSave={(art) => handleToggleSaveArticle(art)}
+                        priority={idx < 3}
                         rank={activeTab === 'najcitanije' ? idx + 2 : undefined}
                       />
                     ))}
+                  </div>
+                )}
+
+                {visibleCount < displayedArticles.length && (
+                  <div ref={loadMoreSentinelRef} className="pt-4 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleCount((prev) => prev + 18)}
+                      className="h-11 px-6 rounded-xl bg-[#161616] border border-white/10 text-xs font-medium text-neutral-200 hover:text-white hover:border-white/25 transition-colors"
+                    >
+                      Prikaži još vesti ({displayedArticles.length - visibleCount})
+                    </button>
                   </div>
                 )}
               </div>
@@ -479,6 +576,14 @@ export default function App() {
             favoriteIds={favoriteIds}
             onToggleFavorite={handleToggleFavorite}
             onSelectSource={handleSelectSourceFromDirectory}
+            onImportFavorites={(matchedIds) => {
+              const existing = new Set(favoriteIds);
+              const additions = matchedIds.filter((id) => !existing.has(id));
+              if (additions.length > 0) {
+                setFavoriteIds([...favoriteIds, ...additions]);
+              }
+              return additions.length;
+            }}
           />
         )}
       </main>

@@ -21,14 +21,17 @@ interface RawRssItem {
   contentEncoded?: string;
 }
 
-interface CacheEntry {
-  expiresAt: number;
-  articles: NewsArticle[];
+interface RawCacheEntry {
+  freshUntil: number;
+  staleUntil: number;
+  items: RawRssItem[];
   failed: boolean;
 }
 
-const FEED_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
-const feedCache = new Map<string, CacheEntry>();
+const FRESH_TTL_MS = 3 * 60 * 1000; // 3 minutes fresh
+const STALE_TTL_MS = 30 * 60 * 1000; // 30 minutes stale-while-revalidate
+const rawFeedCache = new Map<string, RawCacheEntry>();
+const inFlightFetches = new Map<string, Promise<RawCacheEntry>>();
 
 const parser = new Parser<Record<string, unknown>, RawRssItem>({
   customFields: {
@@ -135,92 +138,143 @@ function parsePublishedTimestamp(item: RawRssItem): number {
   return Math.min(parsed, maxAllowed);
 }
 
+async function fetchRawFeedItems(
+  feedUrl: string,
+  forceRefresh = false,
+): Promise<RawCacheEntry> {
+  const now = Date.now();
+  const cached = rawFeedCache.get(feedUrl);
+
+  if (!forceRefresh && cached) {
+    if (cached.freshUntil > now) {
+      return cached;
+    }
+    if (cached.staleUntil > now) {
+      // Stale-while-revalidate: return cached immediately, refresh quietly in background
+      if (!inFlightFetches.has(feedUrl)) {
+        void refreshRawFeed(feedUrl);
+      }
+      return cached;
+    }
+  }
+
+  return refreshRawFeed(feedUrl);
+}
+
+function refreshRawFeed(feedUrl: string): Promise<RawCacheEntry> {
+  const existingPromise = inFlightFetches.get(feedUrl);
+  if (existingPromise) return existingPromise;
+
+  const task = (async (): Promise<RawCacheEntry> => {
+    try {
+      const response = await fetch(feedUrl, {
+        signal: AbortSignal.timeout(3200),
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+          Accept: 'application/rss+xml, application/xml, text/xml, */*',
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      const xml = await response.text();
+      const parsed = await parser.parseString(xml);
+      const entry: RawCacheEntry = {
+        freshUntil: Date.now() + FRESH_TTL_MS,
+        staleUntil: Date.now() + STALE_TTL_MS,
+        items: parsed.items || [],
+        failed: false,
+      };
+      rawFeedCache.set(feedUrl, entry);
+      return entry;
+    } catch {
+      const prev = rawFeedCache.get(feedUrl);
+      if (prev && prev.items.length > 0) {
+        const extended: RawCacheEntry = {
+          freshUntil: Date.now() + 60 * 1000,
+          staleUntil: prev.staleUntil,
+          items: prev.items,
+          failed: true,
+        };
+        rawFeedCache.set(feedUrl, extended);
+        return extended;
+      }
+      const emptyEntry: RawCacheEntry = {
+        freshUntil: Date.now() + 60 * 1000,
+        staleUntil: Date.now() + 2 * 60 * 1000,
+        items: [],
+        failed: true,
+      };
+      rawFeedCache.set(feedUrl, emptyEntry);
+      return emptyEntry;
+    } finally {
+      inFlightFetches.delete(feedUrl);
+    }
+  })();
+
+  inFlightFetches.set(feedUrl, task);
+  return task;
+}
+
 async function fetchSingleFeed(
   source: NewsSource,
   feedUrl: string,
   category: Exclude<NewsCategory, 'SVE'>,
   titlePattern?: string,
+  forceRefresh = false,
 ): Promise<{articles: NewsArticle[]; failed: boolean}> {
-  const cacheKey = `${source.id}:${feedUrl}:${titlePattern || ''}`;
-  const cached = feedCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
-    return {articles: cached.articles, failed: cached.failed};
+  const rawEntry = await fetchRawFeedItems(feedUrl, forceRefresh);
+  const titleRegex = titlePattern ? new RegExp(titlePattern, 'i') : null;
+  const items = titleRegex
+    ? rawEntry.items
+        .filter((i) => i.title && titleRegex.test(stripHtmlTags(i.title)))
+        .slice(0, 24)
+    : rawEntry.items.slice(0, 18);
+
+  const articles: NewsArticle[] = [];
+  const isGoogleNewsFeed = feedUrl.includes('news.google.com/');
+  for (const item of items) {
+    const cleanLink = sanitizeHttpUrl(item.link);
+    let cleanTitle = item.title ? stripHtmlTags(item.title) : '';
+    if (!cleanLink || !cleanTitle) continue;
+
+    if (isGoogleNewsFeed) {
+      cleanTitle = cleanTitle.replace(/\s*-\s*Bloomberg Adria\s*$/i, '').trim();
+    }
+
+    const rawSummary = isGoogleNewsFeed
+      ? ''
+      : item.contentSnippet || item.summary || item.content || item.contentEncoded || '';
+    const cleanSummary = stripHtmlTags(rawSummary).slice(0, 260);
+    const publishedTimestamp = parsePublishedTimestamp(item);
+    const imageUrl = extractImageFromItem(item);
+
+    const id = crypto
+      .createHash('sha1')
+      .update(`${source.id}|${cleanLink}`)
+      .digest('hex')
+      .slice(0, 16);
+
+    articles.push({
+      id,
+      title: cleanTitle,
+      summary: cleanSummary,
+      link: cleanLink,
+      imageUrl,
+      publishedAt: new Date(publishedTimestamp).toISOString(),
+      publishedTimestamp,
+      category,
+      sourceId: source.id,
+      sourceName: source.name,
+      sourceShortName: source.shortName,
+      popularityScore: 0,
+    });
   }
 
-  try {
-    const response = await fetch(feedUrl, {
-      signal: AbortSignal.timeout(5000),
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
-        Accept: 'application/rss+xml, application/xml, text/xml, */*',
-      },
-    });
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
-    }
-
-    const xml = await response.text();
-    const parsed = await parser.parseString(xml);
-    const titleRegex = titlePattern ? new RegExp(titlePattern, 'i') : null;
-    const rawItems = parsed.items || [];
-    const items = titleRegex
-      ? rawItems.filter((i) => i.title && titleRegex.test(stripHtmlTags(i.title))).slice(0, 24)
-      : rawItems.slice(0, 18);
-
-    const articles: NewsArticle[] = [];
-    for (const item of items) {
-      const cleanLink = sanitizeHttpUrl(item.link);
-      const cleanTitle = item.title ? stripHtmlTags(item.title) : '';
-      if (!cleanLink || !cleanTitle) continue;
-
-      const rawSummary =
-        item.contentSnippet || item.summary || item.content || item.contentEncoded || '';
-      const cleanSummary = stripHtmlTags(rawSummary).slice(0, 260);
-      const publishedTimestamp = parsePublishedTimestamp(item);
-      const imageUrl = extractImageFromItem(item);
-
-      const id = crypto
-        .createHash('sha1')
-        .update(`${source.id}|${cleanLink}`)
-        .digest('hex')
-        .slice(0, 16);
-
-      articles.push({
-        id,
-        title: cleanTitle,
-        summary: cleanSummary,
-        link: cleanLink,
-        imageUrl,
-        publishedAt: new Date(publishedTimestamp).toISOString(),
-        publishedTimestamp,
-        category,
-        sourceId: source.id,
-        sourceName: source.name,
-        sourceShortName: source.shortName,
-        popularityScore: 0,
-      });
-    }
-
-    feedCache.set(cacheKey, {
-      expiresAt: Date.now() + FEED_CACHE_TTL_MS,
-      articles,
-      failed: false,
-    });
-
-    return {articles, failed: false};
-  } catch {
-    if (cached) {
-      return {articles: cached.articles, failed: true};
-    }
-    feedCache.set(cacheKey, {
-      expiresAt: Date.now() + 60 * 1000,
-      articles: [],
-      failed: true,
-    });
-    return {articles: [], failed: true};
-  }
+  return {articles, failed: rawEntry.failed};
 }
 
 function computePopularityScores(articles: NewsArticle[]): NewsArticle[] {
@@ -273,6 +327,7 @@ export async function getAggregatedNews(options: {
   category?: NewsCategory;
   sort?: 'latest' | 'popular';
   limit?: number;
+  forceRefresh?: boolean;
 }): Promise<NewsApiResponse> {
   const requestedIds =
     options.sourceIds && options.sourceIds.length > 0
@@ -309,7 +364,13 @@ export async function getAggregatedNews(options: {
 
   const results = await Promise.all(
     feedTasks.map((task) =>
-      fetchSingleFeed(task.source, task.url, task.category, task.titlePattern),
+      fetchSingleFeed(
+        task.source,
+        task.url,
+        task.category,
+        task.titlePattern,
+        Boolean(options.forceRefresh),
+      ),
     ),
   );
 
@@ -335,7 +396,7 @@ export async function getAggregatedNews(options: {
     merged.sort((a, b) => b.publishedTimestamp - a.publishedTimestamp);
   }
 
-  const limit = Math.min(Math.max(options.limit || 90, 10), 200);
+  const limit = Math.min(Math.max(options.limit || 450, 10), 700);
   merged = merged.slice(0, limit);
 
   return {
@@ -344,4 +405,14 @@ export async function getAggregatedNews(options: {
     activeSourceCount: targetSources.length,
     failedSources: Array.from(failedSet),
   };
+}
+
+export function warmAllFeeds(): void {
+  const uniqueUrls = new Set<string>();
+  for (const source of SOURCES_CATALOG) {
+    for (const feed of source.feeds) {
+      uniqueUrls.add(feed.url);
+    }
+  }
+  void Promise.allSettled(Array.from(uniqueUrls).map((url) => fetchRawFeedItems(url, false)));
 }
