@@ -6,7 +6,7 @@ import {
   Plus,
   Share2,
 } from 'lucide-react';
-import {useEffect, useRef, useState, type TouchEvent} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {useLocalStorage} from '../hooks/useLocalStorage';
 import type {NewsArticle, ParsedArticleResponse} from '../shared/types';
 import {formatExactDateTime, formatSerbianRelativeTime} from '../utils/time';
@@ -80,18 +80,25 @@ export function ReaderModal({
   const [isSwiping, setIsSwiping] = useState(false);
   const [isClosingBySwipe, setIsClosingBySwipe] = useState(false);
 
+  const sheetRef = useRef<HTMLDivElement | null>(null);
   const touchStartRef = useRef<{
     x: number;
     y: number;
     time: number;
     locked: 'none' | 'horizontal' | 'vertical';
   } | null>(null);
+  const latestDxRef = useRef(0);
+  const isClosingRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const closeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setSwipeOffsetX(0);
     setIsSwiping(false);
     setIsClosingBySwipe(false);
+    latestDxRef.current = 0;
+    isClosingRef.current = false;
     touchStartRef.current = null;
     if (closeTimerRef.current !== null) {
       window.clearTimeout(closeTimerRef.current);
@@ -164,6 +171,108 @@ export function ReaderModal({
   }, [article, onClose]);
 
   useEffect(() => {
+    const el = sheetRef.current;
+    if (!article || !el) return;
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (isClosingRef.current || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      latestDxRef.current = 0;
+      touchStartRef.current = {
+        x: touch.clientX,
+        y: touch.clientY,
+        time: Date.now(),
+        locked: 'none',
+      };
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      const start = touchStartRef.current;
+      if (!start || isClosingRef.current || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      const dx = touch.clientX - start.x;
+      const dy = touch.clientY - start.y;
+
+      if (start.locked === 'none') {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+        if (dx >= 10 && dx >= Math.abs(dy) * 0.8) {
+          start.locked = 'horizontal';
+          setIsSwiping(true);
+        } else {
+          start.locked = 'vertical';
+          return;
+        }
+      }
+
+      if (start.locked === 'horizontal') {
+        if (e.cancelable) {
+          e.preventDefault();
+        }
+        const offset = Math.max(0, dx);
+        latestDxRef.current = offset;
+        setSwipeOffsetX(offset);
+      }
+    };
+
+    const finishSwipe = (e: TouchEvent) => {
+      const start = touchStartRef.current;
+      touchStartRef.current = null;
+      if (!start || start.locked !== 'horizontal') {
+        latestDxRef.current = 0;
+        setIsSwiping(false);
+        setSwipeOffsetX(0);
+        return;
+      }
+
+      const endTouch = e.changedTouches?.[0];
+      const finalDx = endTouch ? Math.max(0, endTouch.clientX - start.x) : latestDxRef.current;
+      const elapsed = Math.max(1, Date.now() - start.time);
+      const velocity = finalDx / elapsed;
+      const threshold = Math.min(100, window.innerWidth * 0.25);
+      const shouldClose = finalDx >= threshold || (finalDx >= 45 && velocity >= 0.35);
+
+      setIsSwiping(false);
+
+      if (shouldClose) {
+        const reducedMotion =
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reducedMotion) {
+          latestDxRef.current = 0;
+          setSwipeOffsetX(0);
+          onCloseRef.current();
+          return;
+        }
+        isClosingRef.current = true;
+        setIsClosingBySwipe(true);
+        setSwipeOffsetX(window.innerWidth);
+        closeTimerRef.current = window.setTimeout(() => {
+          isClosingRef.current = false;
+          latestDxRef.current = 0;
+          setIsClosingBySwipe(false);
+          setSwipeOffsetX(0);
+          onCloseRef.current();
+        }, 160);
+      } else {
+        latestDxRef.current = 0;
+        setSwipeOffsetX(0);
+      }
+    };
+
+    el.addEventListener('touchstart', handleTouchStart, {passive: true});
+    el.addEventListener('touchmove', handleTouchMove, {passive: false});
+    el.addEventListener('touchend', finishSwipe, {passive: true});
+    el.addEventListener('touchcancel', finishSwipe, {passive: true});
+
+    return () => {
+      el.removeEventListener('touchstart', handleTouchStart);
+      el.removeEventListener('touchmove', handleTouchMove);
+      el.removeEventListener('touchend', finishSwipe);
+      el.removeEventListener('touchcancel', finishSwipe);
+    };
+  }, [article]);
+
+  useEffect(() => {
     return () => {
       if (closeTimerRef.current !== null) {
         window.clearTimeout(closeTimerRef.current);
@@ -178,78 +287,6 @@ export function ReaderModal({
   const safeStep = Math.min(Math.max(fontStep, 0), FONT_SIZES.length - 1);
   const activeFont = FONT_SIZES[safeStep];
   const textSizeClass = activeFont.body;
-
-  const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
-    if (isClosingBySwipe || e.touches.length !== 1) return;
-    const touch = e.touches[0];
-    touchStartRef.current = {
-      x: touch.clientX,
-      y: touch.clientY,
-      time: Date.now(),
-      locked: 'none',
-    };
-  };
-
-  const handleTouchMove = (e: TouchEvent<HTMLDivElement>) => {
-    const start = touchStartRef.current;
-    if (!start || isClosingBySwipe || e.touches.length !== 1) return;
-    const touch = e.touches[0];
-    const dx = touch.clientX - start.x;
-    const dy = touch.clientY - start.y;
-
-    if (start.locked === 'none') {
-      if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
-      if (dx > 12 && Math.abs(dx) > Math.abs(dy) * 1.3) {
-        start.locked = 'horizontal';
-        setIsSwiping(true);
-      } else {
-        start.locked = 'vertical';
-        return;
-      }
-    }
-
-    if (start.locked === 'horizontal') {
-      setSwipeOffsetX(Math.max(0, dx));
-    }
-  };
-
-  const finishSwipe = () => {
-    const start = touchStartRef.current;
-    touchStartRef.current = null;
-    if (!start || start.locked !== 'horizontal') {
-      setIsSwiping(false);
-      setSwipeOffsetX(0);
-      return;
-    }
-
-    const elapsed = Math.max(1, Date.now() - start.time);
-    const velocity = swipeOffsetX / elapsed;
-    const threshold =
-      typeof window !== 'undefined' ? Math.min(115, window.innerWidth * 0.28) : 110;
-    const shouldClose = swipeOffsetX >= threshold || (swipeOffsetX >= 52 && velocity >= 0.45);
-
-    setIsSwiping(false);
-
-    if (shouldClose) {
-      const reducedMotion =
-        typeof window !== 'undefined' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (reducedMotion) {
-        setSwipeOffsetX(0);
-        onClose();
-        return;
-      }
-      setIsClosingBySwipe(true);
-      setSwipeOffsetX(typeof window !== 'undefined' ? window.innerWidth : 480);
-      closeTimerRef.current = window.setTimeout(() => {
-        setIsClosingBySwipe(false);
-        setSwipeOffsetX(0);
-        onClose();
-      }, 170);
-    } else {
-      setSwipeOffsetX(0);
-    }
-  };
 
   const handleShare = async () => {
     try {
@@ -298,14 +335,11 @@ export function ReaderModal({
       )}
 
       <div
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={finishSwipe}
-        onTouchCancel={finishSwipe}
+        ref={sheetRef}
         style={{
           transform: swipeOffsetX > 0 ? `translate3d(${swipeOffsetX}px, 0, 0)` : undefined,
         }}
-        className={`relative z-20 h-full w-full bg-black overflow-y-auto overscroll-y-contain touch-pan-y ${
+        className={`relative z-20 h-full w-full bg-black overflow-y-auto overscroll-y-contain ${
           swipeOffsetX > 0 ? 'shadow-2xl border-l border-white/10' : ''
         } ${
           isSwiping

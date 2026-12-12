@@ -152,7 +152,6 @@ export const SOURCES_CATALOG: NewsSource[] = [
     description: 'Dnevne vesti, društvo, sport i zabava.',
     feeds: [
       {url: 'https://www.kurir.rs/rss', category: 'VESTI'},
-      {url: 'https://www.kurir.rs/rss/licni-stav', category: 'KOLUMNE'},
     ],
   },
   {

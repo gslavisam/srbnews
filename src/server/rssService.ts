@@ -168,7 +168,7 @@ function refreshRawFeed(feedUrl: string): Promise<RawCacheEntry> {
   const task = (async (): Promise<RawCacheEntry> => {
     try {
       const response = await fetch(feedUrl, {
-        signal: AbortSignal.timeout(2500),
+        signal: AbortSignal.timeout(2800),
         headers: {
           'User-Agent':
             'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
@@ -232,7 +232,7 @@ async function fetchSingleFeed(
     ? rawEntry.items
         .filter((i) => i.title && titleRegex.test(stripHtmlTags(i.title)))
         .slice(0, 24)
-    : rawEntry.items.slice(0, 18);
+    : rawEntry.items.slice(0, category === 'KOLUMNE' ? 45 : 18);
 
   const articles: NewsArticle[] = [];
   const isGoogleNewsFeed = feedUrl.includes('news.google.com/');
@@ -445,7 +445,7 @@ export async function getAggregatedNews(options: {
     merged.sort((a, b) => b.publishedTimestamp - a.publishedTimestamp);
   }
 
-  const limit = Math.min(Math.max(options.limit || 450, 10), 700);
+  const limit = Math.min(Math.max(options.limit || 600, 10), 900);
   merged = merged.slice(0, limit);
 
   return {

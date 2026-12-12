@@ -134,7 +134,7 @@ export default function App() {
 
       try {
         const params = new URLSearchParams();
-        params.set('limit', '600');
+        params.set('limit', '800');
         if (isManualRefresh) {
           params.set('refresh', '1');
         }

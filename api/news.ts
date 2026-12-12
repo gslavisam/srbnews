@@ -13,14 +13,14 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
     const rawCategory = (parsedUrl.searchParams.get('category') || 'SVE').toUpperCase() as NewsCategory;
     const sort = parsedUrl.searchParams.get('sort') === 'popular' ? 'popular' : 'latest';
-    const rawLimit = Number(parsedUrl.searchParams.get('limit') || 600);
+    const rawLimit = Number(parsedUrl.searchParams.get('limit') || 800);
     const forceRefresh = parsedUrl.searchParams.get('refresh') === '1';
 
     const data = await getAggregatedNews({
       sourceIds: sourceIds.length > 0 ? sourceIds : undefined,
       category: rawCategory,
       sort,
-      limit: Number.isFinite(rawLimit) ? rawLimit : 600,
+      limit: Number.isFinite(rawLimit) ? rawLimit : 800,
       forceRefresh,
     });
 
