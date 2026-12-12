@@ -18,6 +18,8 @@ class AppErrorBoundary extends Component<{children: ReactNode}, ErrorBoundarySta
   private handleResetAndReload = async () => {
     try {
       window.localStorage.removeItem('novine_srb_feed_store_v2');
+      window.localStorage.removeItem('novine_srb_feed_store_v3');
+      window.localStorage.removeItem('novine_srb_feed_store_v4');
       window.localStorage.removeItem('novine_srb_saved_v1');
       window.localStorage.removeItem('novine_srb_reader_font_step');
     } catch {

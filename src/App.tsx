@@ -59,7 +59,7 @@ export default function App() {
     [],
   );
   const [cachedStore, setCachedStore] = useLocalStorage<CachedFeedStore>(
-    'novine_srb_feed_store_v2',
+    'novine_srb_feed_store_v4',
     {articles: [], fetchedAt: 0},
   );
 
@@ -90,10 +90,12 @@ export default function App() {
 
   const [allArticles, setAllArticles] = useState<NewsArticle[]>(initialCachedArticles);
   const [loading, setLoading] = useState<boolean>(initialCachedArticles.length === 0);
+  const [loadingSourceId, setLoadingSourceId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeReaderArticle, setActiveReaderArticle] = useState<NewsArticle | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const attemptedSourceFetchRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     try {
@@ -127,6 +129,7 @@ export default function App() {
     async (isManualRefresh = false) => {
       if (isManualRefresh) {
         setRefreshing(true);
+        attemptedSourceFetchRef.current.clear();
       } else if (allArticles.length === 0) {
         setLoading(true);
       }
@@ -134,7 +137,7 @@ export default function App() {
 
       try {
         const params = new URLSearchParams();
-        params.set('limit', '800');
+        params.set('limit', '1000');
         if (isManualRefresh) {
           params.set('refresh', '1');
         }
@@ -184,6 +187,49 @@ export default function App() {
   useEffect(() => {
     setVisibleCount(INITIAL_VISIBLE_COUNT);
   }, [activeTab, category, feedScope, selectedSourceId, searchQuery]);
+
+  useEffect(() => {
+    if (!selectedSourceId || feedScope === 'saved' || loading) return;
+    const hasForSource = allArticles.some((a) => a.sourceId === selectedSourceId);
+    if (hasForSource || attemptedSourceFetchRef.current.has(selectedSourceId)) return;
+
+    attemptedSourceFetchRef.current.add(selectedSourceId);
+    let cancelled = false;
+    setLoadingSourceId(selectedSourceId);
+
+    fetch(`/api/news?sources=${encodeURIComponent(selectedSourceId)}&limit=50`)
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const ct = res.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) return null;
+        return (await res.json()) as NewsApiResponse;
+      })
+      .then((data) => {
+        if (cancelled || !data || !Array.isArray(data.articles) || data.articles.length === 0) {
+          return;
+        }
+        setAllArticles((prev) => {
+          const seen = new Set(prev.map((a) => a.id));
+          const additions = data.articles.filter((a) => !seen.has(a.id));
+          if (additions.length === 0) return prev;
+          const next = [...prev, ...additions];
+          setCachedStore({articles: next, fetchedAt: Date.now()});
+          return next;
+        });
+      })
+      .catch(() => {
+        // Ignore transient source fallback failure
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingSourceId((cur) => (cur === selectedSourceId ? null : cur));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [allArticles, feedScope, loading, selectedSourceId, setCachedStore]);
 
   const handleToggleFavorite = (sourceId: string) => {
     setFavoriteIds((prev) =>
@@ -500,7 +546,7 @@ export default function App() {
             </div>
 
             {/* Feed Content */}
-            {loading ? (
+            {loading || (selectedSourceId !== null && loadingSourceId === selectedSourceId) ? (
               <div className="space-y-5" aria-busy="true">
                 <div className="h-64 sm:h-80 rounded-2xl bg-[#161616] animate-pulse" />
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">

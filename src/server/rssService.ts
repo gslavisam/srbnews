@@ -141,6 +141,7 @@ function parsePublishedTimestamp(item: RawRssItem): number {
 async function fetchRawFeedItems(
   feedUrl: string,
   forceRefresh = false,
+  timeoutMs = 4000,
 ): Promise<RawCacheEntry> {
   const now = Date.now();
   const cached = rawFeedCache.get(feedUrl);
@@ -152,23 +153,23 @@ async function fetchRawFeedItems(
     if (cached.staleUntil > now) {
       // Stale-while-revalidate: return cached immediately, refresh quietly in background
       if (!inFlightFetches.has(feedUrl)) {
-        void refreshRawFeed(feedUrl);
+        void refreshRawFeed(feedUrl, timeoutMs);
       }
       return cached;
     }
   }
 
-  return refreshRawFeed(feedUrl);
+  return refreshRawFeed(feedUrl, timeoutMs);
 }
 
-function refreshRawFeed(feedUrl: string): Promise<RawCacheEntry> {
+function refreshRawFeed(feedUrl: string, timeoutMs = 4000): Promise<RawCacheEntry> {
   const existingPromise = inFlightFetches.get(feedUrl);
   if (existingPromise) return existingPromise;
 
   const task = (async (): Promise<RawCacheEntry> => {
     try {
       const response = await fetch(feedUrl, {
-        signal: AbortSignal.timeout(2800),
+        signal: AbortSignal.timeout(timeoutMs),
         headers: {
           'User-Agent':
             'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
@@ -225,8 +226,9 @@ async function fetchSingleFeed(
   category: Exclude<NewsCategory, 'SVE'>,
   titlePattern?: string,
   forceRefresh = false,
+  timeoutMs = 4000,
 ): Promise<{articles: NewsArticle[]; failed: boolean}> {
-  const rawEntry = await fetchRawFeedItems(feedUrl, forceRefresh);
+  const rawEntry = await fetchRawFeedItems(feedUrl, forceRefresh, timeoutMs);
   const titleRegex = titlePattern ? new RegExp(titlePattern, 'i') : null;
   const items = titleRegex
     ? rawEntry.items
@@ -242,7 +244,11 @@ async function fetchSingleFeed(
     if (!cleanLink || !cleanTitle) continue;
 
     if (isGoogleNewsFeed) {
-      cleanTitle = cleanTitle.replace(/\s*-\s*Bloomberg Adria\s*$/i, '').trim();
+      if (/\barchives?\b/i.test(cleanTitle)) continue;
+      cleanTitle = cleanTitle
+        .replace(/\s*-\s*(?:Bloomberg Adria|Netokracija(?:\.rs)?|BIRN)\s*$/i, '')
+        .trim();
+      if (!cleanTitle) continue;
     }
 
     const rawSummary = isGoogleNewsFeed
@@ -411,6 +417,11 @@ export async function getAggregatedNews(options: {
   // Ensure specialized columnists (feeds with titlePattern) win deduplication over general feeds
   feedTasks.sort((a, b) => Number(Boolean(b.titlePattern)) - Number(Boolean(a.titlePattern)));
 
+  const isTargetedFetch = Boolean(
+    options.sourceIds && options.sourceIds.length > 0 && options.sourceIds.length <= 4,
+  );
+  const timeoutMs = isTargetedFetch ? 5500 : 4000;
+
   const results = await Promise.all(
     feedTasks.map((task) =>
       fetchSingleFeed(
@@ -419,6 +430,7 @@ export async function getAggregatedNews(options: {
         task.category,
         task.titlePattern,
         Boolean(options.forceRefresh),
+        timeoutMs,
       ),
     ),
   );
@@ -445,7 +457,7 @@ export async function getAggregatedNews(options: {
     merged.sort((a, b) => b.publishedTimestamp - a.publishedTimestamp);
   }
 
-  const limit = Math.min(Math.max(options.limit || 600, 10), 900);
+  const limit = Math.min(Math.max(options.limit || 900, 10), 1200);
   merged = merged.slice(0, limit);
 
   return {
