@@ -59,7 +59,7 @@ export default function App() {
     [],
   );
   const [cachedStore, setCachedStore] = useLocalStorage<CachedFeedStore>(
-    'novine_srb_feed_store_v4',
+    'novine_srb_feed_store_v5',
     {articles: [], fetchedAt: 0},
   );
 

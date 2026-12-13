@@ -4,6 +4,7 @@ import {GoogleDecoder} from 'google-news-url-decoder';
 import {decodeHtmlEntities} from '../shared/htmlEntities.ts';
 import {SOURCES_CATALOG} from '../shared/sources.ts';
 import type {NewsApiResponse, NewsArticle, NewsCategory, NewsSource} from '../shared/types.ts';
+import {classifyArticleCategory} from './classifier.ts';
 import {isAllowedArticleUrl} from './readabilityService.ts';
 
 interface RawRssItem {
@@ -11,6 +12,7 @@ interface RawRssItem {
   link?: string;
   pubDate?: string;
   isoDate?: string;
+  categories?: Array<string | {_?: string; $?: {term?: string}}>;
   contentSnippet?: string;
   content?: string;
   summary?: string;
@@ -40,8 +42,17 @@ const inFlightArticleImages = new Map<string, Promise<string | null>>();
 const googleNewsLinkCache = new Map<string, {expiresAt: number; decodedUrl: string | null}>();
 const googleDecoder = new GoogleDecoder();
 let activeArticleImageFetches = 0;
-const ARTICLE_IMAGE_FETCH_LIMIT = 8;
+const ARTICLE_IMAGE_FETCH_LIMIT = 16;
 const ARTICLE_IMAGE_QUEUE: Array<() => void> = [];
+const SKIP_OG_IMAGE_HOSTS = new Set([
+  'news.google.com',
+  'politika.rs',
+  'www.politika.rs',
+  'pescanik.net',
+  'www.pescanik.net',
+  'istinomer.rs',
+  'www.istinomer.rs',
+]);
 
 const parser = new Parser<Record<string, unknown>, RawRssItem>({
   customFields: {
@@ -201,7 +212,7 @@ function releaseArticleImageSlot(): void {
 
 async function fetchArticleImageUrl(rawUrl: string): Promise<string | null> {
   const validUrl = isAllowedArticleUrl(rawUrl);
-  if (!validUrl) return null;
+  if (!validUrl || SKIP_OG_IMAGE_HOSTS.has(validUrl.hostname.toLowerCase())) return null;
 
   const cacheKey = validUrl.toString();
   const cached = articleImageCache.get(cacheKey);
@@ -219,7 +230,7 @@ async function fetchArticleImageUrl(rawUrl: string): Promise<string | null> {
       for (let hop = 0; hop < 4; hop++) {
         const res = await fetch(currentUrl.toString(), {
           redirect: 'manual',
-          signal: AbortSignal.timeout(3500),
+          signal: AbortSignal.timeout(2000),
           headers: {
             'User-Agent':
               'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
@@ -284,14 +295,20 @@ async function resolveGoogleNewsLinks(rawLinks: string[]): Promise<Map<string, s
   }
 
   if (uncachedLinks.length > 0) {
+    const batch = uncachedLinks.slice(0, 12);
     try {
-      const results = await googleDecoder.decodeBatch(uncachedLinks);
+      const results = await Promise.race([
+        googleDecoder.decodeBatch(batch),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Google News decode timeout')), 2200),
+        ),
+      ]);
       results.forEach((result, index) => {
         if (!result.status || !result.decoded_url) return;
         const validUrl = isAllowedArticleUrl(result.decoded_url);
         if (!validUrl) return;
         const decodedUrl = validUrl.toString();
-        const rawLink = uncachedLinks[index];
+        const rawLink = batch[index];
         resolved.set(rawLink, decodedUrl);
         googleNewsLinkCache.set(rawLink, {
           expiresAt: Date.now() + 24 * 60 * 60 * 1000,
@@ -299,7 +316,7 @@ async function resolveGoogleNewsLinks(rawLinks: string[]): Promise<Map<string, s
         });
       });
     } catch {
-      // Keep the original Google News link when decoding is unavailable.
+      // Keep the original Google News link when decoding times out or is unavailable.
     }
   }
 
@@ -447,6 +464,23 @@ async function fetchSingleFeed(
     const cleanSummary = stripHtmlTags(rawSummary).slice(0, 260);
     const publishedTimestamp = parsePublishedTimestamp(item);
     const imageUrl = isGoogleNewsFeed ? null : extractImageFromItem(item, cleanLink);
+    const rssCategories = Array.isArray(item.categories)
+      ? item.categories
+          .map((cat) =>
+            typeof cat === 'string' ? cat : cat?._ || cat?.$?.term || '',
+          )
+          .map((cat) => stripHtmlTags(cat))
+          .filter(Boolean)
+      : [];
+
+    const classifiedCategory = classifyArticleCategory({
+      sourceId: source.id,
+      feedCategory: category,
+      link: cleanLink,
+      title: cleanTitle,
+      summary: cleanSummary,
+      rssCategories,
+    });
 
     const id = crypto
       .createHash('sha1')
@@ -462,7 +496,7 @@ async function fetchSingleFeed(
       imageUrl,
       publishedAt: new Date(publishedTimestamp).toISOString(),
       publishedTimestamp,
-      category,
+      category: classifiedCategory,
       sourceId: source.id,
       sourceName: source.name,
       sourceShortName: source.shortName,
@@ -574,6 +608,7 @@ export async function getAggregatedNews(options: {
   limit?: number;
   forceRefresh?: boolean;
 }): Promise<NewsApiResponse> {
+  const startedAt = Date.now();
   const requestedIds =
     options.sourceIds && options.sourceIds.length > 0
       ? new Set(options.sourceIds)
@@ -592,7 +627,13 @@ export async function getAggregatedNews(options: {
 
   for (const source of targetSources) {
     for (const feed of source.feeds) {
-      if (options.category && options.category !== 'SVE' && feed.category !== options.category) {
+      if (
+        options.category &&
+        options.category !== 'SVE' &&
+        feed.category !== options.category &&
+        feed.category !== 'VESTI' &&
+        feed.category !== 'KOLUMNE'
+      ) {
         continue;
       }
       feedTasks.push({
@@ -610,7 +651,7 @@ export async function getAggregatedNews(options: {
   const isTargetedFetch = Boolean(
     options.sourceIds && options.sourceIds.length > 0 && options.sourceIds.length <= 4,
   );
-  const timeoutMs = isTargetedFetch ? 5500 : 4000;
+  const timeoutMs = isTargetedFetch ? 5000 : 3800;
 
   const results = await Promise.all(
     feedTasks.map((task) =>
@@ -640,24 +681,44 @@ export async function getAggregatedNews(options: {
   });
 
   let merged = Array.from(dedupMap.values());
+  if (options.category && options.category !== 'SVE') {
+    merged = merged.filter((article) => article.category === options.category);
+  }
 
-  const missingImageArticles = merged.filter((article) => !article.imageUrl).slice(0, 120);
-  if (missingImageArticles.length > 0) {
-    const imageResults = await Promise.all(
-      missingImageArticles.map(async (article) => ({
-        id: article.id,
-        imageUrl: await fetchArticleImageUrl(article.link),
-      })),
-    );
-    const imageById = new Map(
-      imageResults
-        .filter((result) => result.imageUrl)
-        .map((result) => [result.id, result.imageUrl]),
-    );
-    if (imageById.size > 0) {
-      merged = merged.map((article) =>
-        article.imageUrl ? article : {...article, imageUrl: imageById.get(article.id) || null},
-      );
+  // Enrich missing images for the newest articles only within a strict total latency budget
+  const remainingBudgetMs = 5800 - (Date.now() - startedAt);
+  if (remainingBudgetMs > 600) {
+    const missingImageArticles = merged
+      .filter((article) => {
+        if (article.imageUrl) return false;
+        try {
+          const host = new URL(article.link).hostname.toLowerCase();
+          return !SKIP_OG_IMAGE_HOSTS.has(host);
+        } catch {
+          return false;
+        }
+      })
+      .sort((a, b) => b.publishedTimestamp - a.publishedTimestamp)
+      .slice(0, 28);
+
+    if (missingImageArticles.length > 0) {
+      const imageById = new Map<string, string>();
+      await Promise.race([
+        Promise.all(
+          missingImageArticles.map(async (article) => {
+            const imageUrl = await fetchArticleImageUrl(article.link);
+            if (imageUrl) {
+              imageById.set(article.id, imageUrl);
+            }
+          }),
+        ),
+        new Promise<void>((resolve) => setTimeout(resolve, remainingBudgetMs)),
+      ]);
+      if (imageById.size > 0) {
+        merged = merged.map((article) =>
+          article.imageUrl ? article : {...article, imageUrl: imageById.get(article.id) || null},
+        );
+      }
     }
   }
 

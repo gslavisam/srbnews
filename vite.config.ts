@@ -57,7 +57,7 @@ export default defineConfig(() => {
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'novine-news-api-cache',
-                networkTimeoutSeconds: 6,
+                networkTimeoutSeconds: 9,
                 expiration: {
                   maxEntries: 30,
                   maxAgeSeconds: 60 * 60 * 24,
@@ -72,7 +72,7 @@ export default defineConfig(() => {
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'novine-article-cache',
-                networkTimeoutSeconds: 6,
+                networkTimeoutSeconds: 9,
                 expiration: {
                   maxEntries: 50,
                   maxAgeSeconds: 60 * 60 * 24 * 3,
