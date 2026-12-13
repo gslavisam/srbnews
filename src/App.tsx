@@ -1,12 +1,12 @@
 import {
   ArrowDown,
   Bookmark,
-  EyeOff,
   Flame,
   LayoutGrid,
   Newspaper,
   RefreshCw,
   Search,
+  Settings,
   Star,
   X,
 } from 'lucide-react';
@@ -17,6 +17,7 @@ import {NewsCard} from './components/NewsCard';
 import {OfflineIndicator} from './components/OfflineIndicator';
 import {PWAInstallButton} from './components/PWAInstallButton';
 import {ReaderModal} from './components/ReaderModal';
+import {type ReadFilterMode, SettingsModal} from './components/SettingsModal';
 import {SourcePicker} from './components/SourcePicker';
 import {useLocalStorage} from './hooks/useLocalStorage';
 import {convertSerbianScript, type SerbianScriptMode} from './shared/serbianScript';
@@ -54,7 +55,8 @@ export default function App() {
   const [feedScope, setFeedScope] = useState<FeedScope>('favorites');
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [hideRead, setHideRead] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState<number>(INITIAL_VISIBLE_COUNT);
 
   const [rawFavoriteIds, setFavoriteIds] = useLocalStorage<string[]>(
@@ -73,6 +75,18 @@ export default function App() {
     'novine_srb_script_v1',
     'original',
   );
+  const [rawReadFilter, setReadFilter] = useLocalStorage<ReadFilterMode>(
+    'novine_srb_read_filter_v1',
+    'all',
+  );
+  const [rawClusterSimilar, setClusterSimilar] = useLocalStorage<boolean>(
+    'novine_srb_cluster_v1',
+    true,
+  );
+  const [rawReaderFontStep, setReaderFontStep] = useLocalStorage<number>(
+    'novine_srb_reader_font_step',
+    1,
+  );
   const [cachedStore, setCachedStore] = useLocalStorage<CachedFeedStore>(
     'novine_srb_feed_store_v5',
     {articles: [], fetchedAt: 0},
@@ -80,6 +94,10 @@ export default function App() {
 
   const scriptMode: SerbianScriptMode =
     rawScriptMode === 'latin' || rawScriptMode === 'cyrillic' ? rawScriptMode : 'original';
+  const readFilter: ReadFilterMode =
+    rawReadFilter === 'unread' || rawReadFilter === 'read' ? rawReadFilter : 'all';
+  const clusterSimilar = rawClusterSimilar !== false;
+  const readerFontStep = typeof rawReaderFontStep === 'number' ? rawReaderFontStep : 1;
 
   const favoriteIds = useMemo(
     () => (Array.isArray(rawFavoriteIds) ? rawFavoriteIds.filter((id) => typeof id === 'string') : DEFAULT_FAVORITE_SOURCE_IDS),
@@ -121,6 +139,7 @@ export default function App() {
   const [activeReaderArticle, setActiveReaderArticle] = useState<NewsArticle | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const feedContainerRef = useRef<HTMLDivElement | null>(null);
+  const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
   const pullDistanceRef = useRef<number>(0);
   const refreshingRef = useRef<boolean>(false);
   const activeReaderRef = useRef<NewsArticle | null>(null);
@@ -222,7 +241,7 @@ export default function App() {
 
   useEffect(() => {
     setVisibleCount(INITIAL_VISIBLE_COUNT);
-  }, [activeTab, category, feedScope, hideRead, selectedSourceId, searchQuery]);
+  }, [activeTab, category, feedScope, readFilter, selectedSourceId, searchQuery]);
 
   useEffect(() => {
     const el = feedContainerRef.current;
@@ -384,8 +403,8 @@ export default function App() {
 
   const handleClearReadHistory = useCallback(() => {
     setReadIds([]);
-    setHideRead(false);
-  }, [setReadIds]);
+    setReadFilter('all');
+  }, [setReadFilter, setReadIds]);
 
   const handleSelectSourceFromDirectory = (sourceId: string) => {
     setSelectedSourceId(sourceId);
@@ -442,8 +461,10 @@ export default function App() {
       );
     }
 
-    if (hideRead) {
+    if (readFilter === 'unread') {
       base = base.filter((a) => !readIdSet.has(a.id));
+    } else if (readFilter === 'read') {
+      base = base.filter((a) => readIdSet.has(a.id));
     }
 
     const sorted = [...base];
@@ -459,7 +480,7 @@ export default function App() {
     category,
     favoriteIds,
     feedScope,
-    hideRead,
+    readFilter,
     readIdSet,
     savedEntries,
     searchQuery,
@@ -468,7 +489,11 @@ export default function App() {
   ]);
 
   const shouldCluster =
-    isFeedTab && !selectedSourceId && feedScope !== 'saved' && !searchQuery.trim();
+    clusterSimilar &&
+    isFeedTab &&
+    !selectedSourceId &&
+    feedScope !== 'saved' &&
+    !searchQuery.trim();
 
   const clusteredArticles = useMemo(
     () =>
@@ -563,6 +588,18 @@ export default function App() {
             <PWAInstallButton compact />
             <button
               type="button"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="Postavke"
+              className={`min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg bg-[#161616] border transition-colors ${
+                readFilter !== 'all' || scriptMode !== 'original' || !clusterSimilar
+                  ? 'border-[#FF7A00]/50 text-[#FF7A00] hover:border-[#FF7A00]'
+                  : 'border-white/10 text-neutral-200 hover:text-white hover:border-white/25'
+              }`}
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
               onClick={() => fetchNews(true)}
               disabled={refreshing}
               aria-label="Osveži vesti"
@@ -646,147 +683,161 @@ export default function App() {
               </div>
             </div>
 
-            {/* Feed Scope, Source Selector, Script Switcher, Unread Filter & Search Toolbar */}
-            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="inline-flex items-center p-1 rounded-xl bg-[#161616] border border-white/[0.08]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFeedScope('favorites');
-                      setSelectedSourceId(null);
-                    }}
-                    className={`px-3 py-1.5 min-h-[36px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                      feedScope === 'favorites'
-                        ? 'bg-[#FF7A00] text-black font-semibold'
-                        : 'text-neutral-400 hover:text-white'
-                    }`}
-                  >
-                    Odabrane ({favoriteIds.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFeedScope('all');
-                      setSelectedSourceId(null);
-                    }}
-                    className={`px-3 py-1.5 min-h-[36px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                      feedScope === 'all'
-                        ? 'bg-[#FF7A00] text-black font-semibold'
-                        : 'text-neutral-400 hover:text-white'
-                    }`}
-                  >
-                    Svi portali ({SOURCES_CATALOG.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFeedScope('saved');
-                      setSelectedSourceId(null);
-                    }}
-                    className={`px-3 py-1.5 min-h-[36px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
-                      feedScope === 'saved'
-                        ? 'bg-[#FF7A00] text-black font-semibold'
-                        : 'text-neutral-400 hover:text-white'
-                    }`}
-                  >
-                    <Bookmark className="w-3.5 h-3.5" />
-                    Sačuvano ({savedEntries.length})
-                  </button>
-                </div>
-
-                <SourcePicker
-                  sources={dropdownSources}
-                  selectedSourceId={selectedSourceId}
-                  onSelectSource={setSelectedSourceId}
-                  allLabel={
-                    feedScope === 'favorites'
-                      ? 'Svi odabrani izvori'
-                      : feedScope === 'saved'
-                        ? 'Svi sačuvani izvori'
-                        : 'Svi izvori'
-                  }
-                />
-
-                {/* Segmented Script Switcher: Orig | Lat | Ћир */}
-                <div
-                  role="group"
-                  aria-label="Pismo prikaza vesti"
-                  className="inline-flex items-center p-1 rounded-xl bg-[#161616] border border-white/[0.08]"
-                >
-                  {(
-                    [
-                      {id: 'original', label: 'Orig'},
-                      {id: 'latin', label: 'Lat'},
-                      {id: 'cyrillic', label: 'Ћир'},
-                    ] as const
-                  ).map((opt) => (
+            {/* Feed Scope, Source Selector & Search Toolbar */}
+            <div className="space-y-2.5">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 min-w-0">
+                  <div className="inline-flex items-center p-1 rounded-xl bg-[#161616] border border-white/[0.08] self-start">
                     <button
-                      key={opt.id}
                       type="button"
-                      onClick={() => setScriptMode(opt.id)}
-                      aria-pressed={scriptMode === opt.id}
-                      className={`px-2.5 py-1.5 min-h-[36px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                        scriptMode === opt.id
+                      onClick={() => {
+                        setFeedScope('favorites');
+                        setSelectedSourceId(null);
+                      }}
+                      className={`px-3 py-1.5 min-h-[36px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                        feedScope === 'favorites'
                           ? 'bg-[#FF7A00] text-black font-semibold'
                           : 'text-neutral-400 hover:text-white'
                       }`}
                     >
-                      {opt.label}
+                      Odabrane ({favoriteIds.length})
                     </button>
-                  ))}
-                </div>
-
-                {/* Unread Filter Toggle & Clear Read History */}
-                <div className="inline-flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setHideRead((v) => !v)}
-                    aria-pressed={hideRead}
-                    className={`min-h-[40px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                      hideRead
-                        ? 'bg-[#FF7A00] border-[#FF7A00] text-black font-semibold'
-                        : 'bg-[#161616] border-white/[0.08] text-neutral-300 hover:text-white hover:border-white/25'
-                    }`}
-                  >
-                    <EyeOff className="w-3.5 h-3.5" />
-                    <span>Nepročitane</span>
-                  </button>
-
-                  {readIds.length > 0 && (
                     <button
                       type="button"
-                      onClick={handleClearReadHistory}
-                      title="Resetuj istoriju pročitanih vesti"
-                      className="min-h-[40px] px-2.5 inline-flex items-center rounded-xl text-xs text-neutral-400 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                      onClick={() => {
+                        setFeedScope('all');
+                        setSelectedSourceId(null);
+                      }}
+                      className={`px-3 py-1.5 min-h-[36px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                        feedScope === 'all'
+                          ? 'bg-[#FF7A00] text-black font-semibold'
+                          : 'text-neutral-400 hover:text-white'
+                      }`}
                     >
-                      Očisti pročitane ({readIds.length})
+                      Svi portali ({SOURCES_CATALOG.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFeedScope('saved');
+                        setSelectedSourceId(null);
+                      }}
+                      className={`px-3 py-1.5 min-h-[36px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                        feedScope === 'saved'
+                          ? 'bg-[#FF7A00] text-black font-semibold'
+                          : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      <Bookmark className="w-3.5 h-3.5" />
+                      Sačuvano ({savedEntries.length})
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2 min-w-0">
+                    <SourcePicker
+                      sources={dropdownSources}
+                      selectedSourceId={selectedSourceId}
+                      onSelectSource={setSelectedSourceId}
+                      allLabel={
+                        feedScope === 'favorites'
+                          ? 'Svi odabrani izvori'
+                          : feedScope === 'saved'
+                            ? 'Svi sačuvani izvori'
+                            : 'Svi izvori'
+                      }
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (mobileSearchOpen) {
+                          setMobileSearchOpen(false);
+                          setSearchQuery('');
+                        } else {
+                          setMobileSearchOpen(true);
+                          window.setTimeout(() => mobileSearchInputRef.current?.focus(), 40);
+                        }
+                      }}
+                      aria-label={mobileSearchOpen ? 'Zatvori pretragu' : 'Pretraži vesti'}
+                      aria-expanded={mobileSearchOpen || searchQuery.length > 0}
+                      className={`md:hidden min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border transition-colors shrink-0 ${
+                        mobileSearchOpen || searchQuery.length > 0
+                          ? 'bg-[#FF7A00]/15 border-[#FF7A00]/60 text-[#FF7A00]'
+                          : 'bg-[#161616] border-white/[0.08] text-neutral-300 hover:text-white'
+                      }`}
+                    >
+                      {mobileSearchOpen ? <X className="w-4 h-4" /> : <Search className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Desktop Inline Search */}
+                <div className="hidden md:block relative w-72 shrink-0">
+                  <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Pretraži naslove..."
+                    aria-label="Pretraži vesti"
+                    className="w-full h-11 pl-10 pr-9 rounded-xl bg-[#161616] border border-white/[0.08] text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#FF7A00]"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Obriši pretragu"
+                      className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[34px] min-w-[34px] flex items-center justify-center text-neutral-400 hover:text-white"
+                    >
+                      <X className="w-4 h-4" />
                     </button>
                   )}
                 </div>
               </div>
 
-              <div className="relative w-full md:w-72">
-                <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Pretraži naslove..."
-                  aria-label="Pretraži vesti"
-                  className="w-full h-10 pl-10 pr-9 rounded-xl bg-[#161616] border border-white/[0.08] text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#FF7A00]"
-                />
-                {searchQuery && (
+              {/* Mobile Expandable Search Input */}
+              {(mobileSearchOpen || searchQuery.length > 0) && (
+                <div className="md:hidden relative w-full">
+                  <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    ref={mobileSearchInputRef}
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Pretraži naslove..."
+                    aria-label="Pretraži vesti"
+                    className="w-full h-11 pl-10 pr-10 rounded-xl bg-[#161616] border border-white/[0.08] text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#FF7A00]"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Obriši pretragu"
+                      className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center text-neutral-400 hover:text-white"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Subtle inline status strip when read filter is active */}
+              {readFilter !== 'all' && (
+                <div className="flex items-center justify-between gap-3 text-xs text-neutral-400 pt-0.5">
+                  <span>
+                    {readFilter === 'unread'
+                      ? 'Prikaz: Samo nepročitane vesti'
+                      : 'Prikaz: Samo pročitane vesti'}
+                  </span>
                   <button
                     type="button"
-                    onClick={() => setSearchQuery('')}
-                    aria-label="Obriši pretragu"
-                    className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[34px] min-w-[34px] flex items-center justify-center text-neutral-400 hover:text-white"
+                    onClick={() => setReadFilter('all')}
+                    className="text-[#FF7A00] hover:underline font-medium whitespace-nowrap"
                   >
-                    <X className="w-4 h-4" />
+                    Prikaži sve
                   </button>
-                )}
-              </div>
+                </div>
+              )}
             </div>
 
             {/* Feed Content */}
@@ -815,25 +866,27 @@ export default function App() {
                 <p className="font-display text-lg font-semibold text-white">
                   {feedScope === 'saved'
                     ? 'Nema sačuvanih vesti'
-                    : hideRead
+                    : readFilter === 'unread'
                       ? 'Sve vesti u ovom prikazu su pročitane'
-                      : 'Nema vesti za izabrani filter'}
+                      : readFilter === 'read'
+                        ? 'Nema pročitanih vesti u ovom prikazu'
+                        : 'Nema vesti za izabrani filter'}
                 </p>
                 <p className="mt-1.5 text-sm text-neutral-400">
                   {feedScope === 'saved'
                     ? 'Dodirni ikonicu obeleživača na bilo kojoj vesti da je sačuvaš za offline čitanje.'
-                    : hideRead
-                      ? 'Isključi filter nepročitanih vesti ili očisti istoriju čitanja.'
+                    : readFilter !== 'all'
+                      ? 'Ukloni filter čitanja iz Postavki ili prikaži sve vesti.'
                       : 'Promeni kategoriju, pretragu ili uključi sve portale.'}
                 </p>
                 <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
-                  {hideRead && (
+                  {readFilter !== 'all' && (
                     <button
                       type="button"
-                      onClick={() => setHideRead(false)}
+                      onClick={() => setReadFilter('all')}
                       className="inline-flex items-center justify-center h-10 px-5 rounded-xl bg-[#FF7A00] text-black text-sm font-semibold"
                     >
-                      Prikaži i pročitane
+                      Prikaži sve vesti
                     </button>
                   )}
                   {feedScope === 'favorites' && (
@@ -841,7 +894,7 @@ export default function App() {
                       type="button"
                       onClick={() => setFeedScope('all')}
                       className={`inline-flex items-center justify-center h-10 px-5 rounded-xl text-sm font-semibold ${
-                        hideRead
+                        readFilter !== 'all'
                           ? 'bg-[#1E1E1E] border border-white/10 text-white hover:border-white/25'
                           : 'bg-[#FF7A00] text-black'
                       }`}
@@ -971,6 +1024,23 @@ export default function App() {
           activeReaderArticle ? savedMap.get(activeReaderArticle.id)?.parsed : null
         }
         scriptMode={scriptMode}
+        fontStep={readerFontStep}
+        onChangeFontStep={setReaderFontStep}
+      />
+
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        scriptMode={scriptMode}
+        onChangeScriptMode={setScriptMode}
+        readFilter={readFilter}
+        onChangeReadFilter={setReadFilter}
+        readCount={readIds.length}
+        onClearReadHistory={handleClearReadHistory}
+        clusterSimilar={clusterSimilar}
+        onChangeClusterSimilar={setClusterSimilar}
+        readerFontStep={readerFontStep}
+        onChangeReaderFontStep={setReaderFontStep}
       />
 
       <OfflineIndicator />

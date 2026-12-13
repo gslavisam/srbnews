@@ -20,6 +20,8 @@ interface ReaderModalProps {
   onToggleSave: (article: NewsArticle, parsed?: ParsedArticleResponse | null) => void;
   savedContent?: ParsedArticleResponse | null;
   scriptMode?: SerbianScriptMode;
+  fontStep?: number;
+  onChangeFontStep?: (step: number) => void;
 }
 
 const FONT_SIZES = [
@@ -74,8 +76,22 @@ export function ReaderModal({
   onToggleSave,
   savedContent,
   scriptMode = 'original',
+  fontStep: controlledFontStep,
+  onChangeFontStep,
 }: ReaderModalProps) {
-  const [fontStep, setFontStep] = useLocalStorage<number>('novine_srb_reader_font_step', 1);
+  const [storedFontStep, setStoredFontStep] = useLocalStorage<number>(
+    'novine_srb_reader_font_step',
+    1,
+  );
+  const fontStep = typeof controlledFontStep === 'number' ? controlledFontStep : storedFontStep;
+  const setFontStep = (updater: (prev: number) => number) => {
+    const next = updater(fontStep);
+    if (onChangeFontStep) {
+      onChangeFontStep(next);
+    } else {
+      setStoredFontStep(next);
+    }
+  };
   const [parsed, setParsed] = useState<ParsedArticleResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);

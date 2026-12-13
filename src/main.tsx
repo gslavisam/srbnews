@@ -24,6 +24,8 @@ class AppErrorBoundary extends Component<{children: ReactNode}, ErrorBoundarySta
       window.localStorage.removeItem('novine_srb_saved_v1');
       window.localStorage.removeItem('novine_srb_read_v1');
       window.localStorage.removeItem('novine_srb_script_v1');
+      window.localStorage.removeItem('novine_srb_read_filter_v1');
+      window.localStorage.removeItem('novine_srb_cluster_v1');
       window.localStorage.removeItem('novine_srb_reader_font_step');
     } catch {
       // Ignore storage errors

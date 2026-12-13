@@ -263,13 +263,15 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
       currentUrl.hostname === 'tanjug.rs' || currentUrl.hostname.endsWith('.tanjug.rs');
     const isB92 =
       currentUrl.hostname === 'b92.net' || currentUrl.hostname.endsWith('.b92.net');
+    const isBlic =
+      currentUrl.hostname === 'blic.rs' || currentUrl.hostname.endsWith('.blic.rs');
 
-    if (isTanjug || isB92) {
-      const container = doc.querySelector('.single-news-content');
+    if (isTanjug || isB92 || isBlic) {
+      const container = doc.querySelector(isBlic ? '.article__text' : '.single-news-content');
       if (container) {
         container
           .querySelectorAll(
-            '.full-news-label, .single-news-tags, .tags-wrapper, .tags-box, .google-source-wrapper, .banner, .banner-wrapper, .single-news-share, .single-news-comments, .comments-title, .btn-center, .related-news, .related-articles, script, style',
+            '.full-news-label, .single-news-tags, .tags-wrapper, .tags-box, .google-source-wrapper, .banner, .banner-wrapper, .wrapperAd, .single-news-share, .single-news-comments, .comments-title, .btn-center, .related-news, .related-articles, .article__author, .audio-player, .article__related, .article__images, .pulsembed_embed, .news__image, article.news, script, style',
           )
           .forEach((el) => el.remove());
 
@@ -284,10 +286,36 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
           });
         }
 
+        if (isBlic) {
+          container.querySelectorAll('p, li').forEach((node) => {
+            const nodeText = cleanDecodedText(node.textContent || '');
+            if (!nodeText || /^BONUS VIDEO\s*:/i.test(nodeText)) {
+              node.remove();
+              return;
+            }
+            const anchors = node.querySelectorAll('a');
+            if (anchors.length === 1) {
+              const linkText = cleanDecodedText(anchors[0].textContent || '');
+              const linkRatio = linkText.length / Math.max(1, nodeText.length);
+              if (
+                linkText &&
+                (linkRatio >= 0.85 ||
+                  (linkText.length >= 25 && /pratite u našem (?:blogu|uživo)/i.test(nodeText)))
+              ) {
+                node.remove();
+              }
+            }
+          });
+        }
+
         const blocks = extractBlocksFromArticleHtml(container.innerHTML, JSDOM).filter((b) => {
-          if (!isB92) return true;
-          if (/^Tražite još vesti za temu\b/i.test(b.text)) return false;
-          if (/^Sve najnovije (?:vesti|informacije)\b.*\bB92\.net UŽIVO/i.test(b.text)) return false;
+          if (isB92) {
+            if (/^Tražite još vesti za temu\b/i.test(b.text)) return false;
+            if (/^Sve najnovije (?:vesti|informacije)\b.*\bB92\.net UŽIVO/i.test(b.text)) return false;
+          }
+          if (isBlic && /^BONUS VIDEO\s*:/i.test(b.text)) {
+            return false;
+          }
           return true;
         });
 
@@ -304,26 +332,31 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
         }
 
         if (blocks.length > 0) {
-          const h1Clone = doc.querySelector('h1.single-news-title, h1')?.cloneNode(true) as
-            | Element
-            | undefined;
+          const h1Clone = doc
+            .querySelector('h1.single-news-title, h1.article__title, h1')
+            ?.cloneNode(true) as Element | undefined;
           h1Clone?.querySelectorAll('.live-label, .live-dot').forEach((el) => el.remove());
           const rawTitle =
             h1Clone?.textContent ||
             doc.querySelector('meta[property="og:title"]')?.getAttribute('content') ||
             doc.title ||
             '';
-          const rawAuthor = isB92
-            ? cleanDecodedText(
-                doc.querySelector('.single-news-author, .author-source')?.textContent || '',
-              )
-                .replace(/^(Autor|Izvor)\s*:\s*/i, '')
-                .trim()
-            : '';
+          let rawAuthor = '';
+          if (isB92) {
+            rawAuthor = cleanDecodedText(
+              doc.querySelector('.single-news-author, .author-source')?.textContent || '',
+            )
+              .replace(/^(Autor|Izvor)\s*:\s*/i, '')
+              .trim();
+          } else if (isBlic) {
+            rawAuthor = cleanDecodedText(
+              doc.querySelector('.article__author-name')?.textContent || '',
+            );
+          }
           result = {
             title: cleanDecodedText(rawTitle),
             byline: rawAuthor || null,
-            siteName: isTanjug ? 'Tanjug' : 'B92',
+            siteName: isTanjug ? 'Tanjug' : isB92 ? 'B92' : 'Blic',
             publishedTime:
               doc.querySelector('meta[property="article:published_time"]')?.getAttribute('content') ||
               null,
@@ -344,7 +377,7 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
 
     doc
       .querySelectorAll(
-        '.latest-sidebar, .latest-news-sidebar, .sidebar, .news-slider, .news-item-title, .news-item-time, .news-item-description, .news-box, article.news-item, .single-related-news, .single-category-box, .other-news-wrapper, .single-news-tags, .tags-box, .single-news-share, .single-news-comments, .google-source-wrapper, .banner, .banner-wrapper, .full-news-label, .tags-wrapper, .related-news, .related-articles',
+        '.latest-sidebar, .latest-news-sidebar, .sidebar, .news-slider, .news-item-title, .news-item-time, .news-item-description, .news-box, .news-list-carousel, article.news-item, article.news, .single-related-news, .single-category-box, .other-news-wrapper, .single-news-tags, .tags-box, .single-news-share, .single-news-comments, .google-source-wrapper, .banner, .banner-wrapper, .wrapperAd, .full-news-label, .tags-wrapper, .related-news, .related-articles, .article__related, .article__images, .audio-player, .pulsembed_embed, .exchange__widget',
       )
       .forEach((el) => el.remove());
 
