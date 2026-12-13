@@ -259,6 +259,49 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
 
     const leadImage = sanitizeHttpImageUrl(ogImage, currentUrl.toString());
 
+    const isTanjug =
+      currentUrl.hostname === 'tanjug.rs' || currentUrl.hostname.endsWith('.tanjug.rs');
+    if (isTanjug) {
+      const tanjugContent = doc.querySelector('.single-news-content');
+      if (tanjugContent) {
+        tanjugContent
+          .querySelectorAll('.full-news-label, .single-news-tags, .tags-wrapper, script, style')
+          .forEach((el) => el.remove());
+        const blocks = extractBlocksFromArticleHtml(tanjugContent.innerHTML, JSDOM);
+        if (blocks.length > 0) {
+          const rawTitle =
+            doc.querySelector('h1')?.textContent ||
+            doc.querySelector('meta[property="og:title"]')?.getAttribute('content') ||
+            doc.title ||
+            '';
+          result = {
+            title: cleanDecodedText(rawTitle),
+            byline: null,
+            siteName: 'Tanjug',
+            publishedTime:
+              doc.querySelector('meta[property="article:published_time"]')?.getAttribute('content') ||
+              null,
+            leadImage,
+            excerpt: null,
+            blocks,
+            url: currentUrl.toString(),
+            fallbackOnly: false,
+          };
+          articleCache.set(readableUrl.toString(), {
+            expiresAt: Date.now() + 15 * 60 * 1000,
+            data: result,
+          });
+          return result;
+        }
+      }
+    }
+
+    doc
+      .querySelectorAll(
+        '.latest-sidebar, .sidebar, .news-slider, .news-item-title, .news-item-time, .single-news-tags, .full-news-label, .tags-wrapper, .related-news, .related-articles',
+      )
+      .forEach((el) => el.remove());
+
     const reader = new Readability(doc);
     const article = reader.parse();
 
