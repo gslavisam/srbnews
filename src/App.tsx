@@ -1,5 +1,7 @@
 import {
+  ArrowDown,
   Bookmark,
+  EyeOff,
   Flame,
   LayoutGrid,
   Newspaper,
@@ -17,6 +19,7 @@ import {PWAInstallButton} from './components/PWAInstallButton';
 import {ReaderModal} from './components/ReaderModal';
 import {SourcePicker} from './components/SourcePicker';
 import {useLocalStorage} from './hooks/useLocalStorage';
+import {convertSerbianScript, type SerbianScriptMode} from './shared/serbianScript';
 import {DEFAULT_FAVORITE_SOURCE_IDS, NEWS_CATEGORIES, SOURCES_CATALOG} from './shared/sources';
 import type {
   NewsApiResponse,
@@ -24,6 +27,7 @@ import type {
   NewsCategory,
   ParsedArticleResponse,
 } from './shared/types';
+import {clusterSimilarStories} from './utils/clustering';
 
 type ActiveTab = 'najnovije' | 'najcitanije' | 'odabrane' | 'lista';
 type FeedScope = 'favorites' | 'all' | 'saved';
@@ -41,6 +45,8 @@ interface CachedFeedStore {
 
 const CLIENT_STALE_MS = 2 * 60 * 1000;
 const INITIAL_VISIBLE_COUNT = 19;
+const MAX_READ_HISTORY = 400;
+const PULL_REFRESH_THRESHOLD = 52;
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('najnovije');
@@ -48,6 +54,7 @@ export default function App() {
   const [feedScope, setFeedScope] = useState<FeedScope>('favorites');
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [hideRead, setHideRead] = useState(false);
   const [visibleCount, setVisibleCount] = useState<number>(INITIAL_VISIBLE_COUNT);
 
   const [rawFavoriteIds, setFavoriteIds] = useLocalStorage<string[]>(
@@ -58,15 +65,31 @@ export default function App() {
     'novine_srb_saved_v1',
     [],
   );
+  const [rawReadIds, setReadIds] = useLocalStorage<string[]>(
+    'novine_srb_read_v1',
+    [],
+  );
+  const [rawScriptMode, setScriptMode] = useLocalStorage<SerbianScriptMode>(
+    'novine_srb_script_v1',
+    'original',
+  );
   const [cachedStore, setCachedStore] = useLocalStorage<CachedFeedStore>(
     'novine_srb_feed_store_v5',
     {articles: [], fetchedAt: 0},
   );
 
+  const scriptMode: SerbianScriptMode =
+    rawScriptMode === 'latin' || rawScriptMode === 'cyrillic' ? rawScriptMode : 'original';
+
   const favoriteIds = useMemo(
     () => (Array.isArray(rawFavoriteIds) ? rawFavoriteIds.filter((id) => typeof id === 'string') : DEFAULT_FAVORITE_SOURCE_IDS),
     [rawFavoriteIds],
   );
+  const readIds = useMemo(
+    () => (Array.isArray(rawReadIds) ? rawReadIds.filter((id) => typeof id === 'string') : []),
+    [rawReadIds],
+  );
+  const readIdSet = useMemo(() => new Set(readIds), [readIds]);
   const savedEntries = useMemo(
     () =>
       Array.isArray(rawSavedEntries)
@@ -92,10 +115,19 @@ export default function App() {
   const [loading, setLoading] = useState<boolean>(initialCachedArticles.length === 0);
   const [loadingSourceId, setLoadingSourceId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [pullDistance, setPullDistance] = useState<number>(0);
+  const [pullRefreshing, setPullRefreshing] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeReaderArticle, setActiveReaderArticle] = useState<NewsArticle | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const feedContainerRef = useRef<HTMLDivElement | null>(null);
+  const pullDistanceRef = useRef<number>(0);
+  const refreshingRef = useRef<boolean>(false);
+  const activeReaderRef = useRef<NewsArticle | null>(null);
   const attemptedSourceFetchRef = useRef<Set<string>>(new Set());
+
+  refreshingRef.current = refreshing;
+  activeReaderRef.current = activeReaderArticle;
 
   useEffect(() => {
     try {
@@ -170,10 +202,14 @@ export default function App() {
       } finally {
         setLoading(false);
         setRefreshing(false);
+        setPullRefreshing(false);
       }
     },
     [allArticles.length, setCachedStore],
   );
+
+  const fetchNewsRef = useRef(fetchNews);
+  fetchNewsRef.current = fetchNews;
 
   useEffect(() => {
     const isStale = Date.now() - cachedStore.fetchedAt > CLIENT_STALE_MS;
@@ -186,7 +222,86 @@ export default function App() {
 
   useEffect(() => {
     setVisibleCount(INITIAL_VISIBLE_COUNT);
-  }, [activeTab, category, feedScope, selectedSourceId, searchQuery]);
+  }, [activeTab, category, feedScope, hideRead, selectedSourceId, searchQuery]);
+
+  useEffect(() => {
+    const el = feedContainerRef.current;
+    if (!isFeedTab || !el) {
+      pullDistanceRef.current = 0;
+      setPullDistance(0);
+      return;
+    }
+
+    let touchStart: {x: number; y: number; pulling: boolean} | null = null;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (
+        refreshingRef.current ||
+        activeReaderRef.current ||
+        e.touches.length !== 1 ||
+        window.scrollY > 2
+      ) {
+        touchStart = null;
+        return;
+      }
+      const t = e.touches[0];
+      touchStart = {x: t.clientX, y: t.clientY, pulling: false};
+      pullDistanceRef.current = 0;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!touchStart || refreshingRef.current || activeReaderRef.current || e.touches.length !== 1) {
+        return;
+      }
+      const t = e.touches[0];
+      const dx = t.clientX - touchStart.x;
+      const dy = t.clientY - touchStart.y;
+
+      if (!touchStart.pulling) {
+        if (window.scrollY > 2 || dy < -6 || Math.abs(dx) > Math.abs(dy)) {
+          touchStart = null;
+          return;
+        }
+        if (dy > 10 && dy > Math.abs(dx) * 1.3 && window.scrollY <= 2) {
+          touchStart.pulling = true;
+        } else {
+          return;
+        }
+      }
+
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+      const dampened = Math.max(0, Math.min(84, (dy - 10) * 0.55));
+      pullDistanceRef.current = dampened;
+      setPullDistance(dampened);
+    };
+
+    const onTouchEnd = () => {
+      if (!touchStart) return;
+      const shouldRefresh = touchStart.pulling && pullDistanceRef.current >= PULL_REFRESH_THRESHOLD;
+      touchStart = null;
+      pullDistanceRef.current = 0;
+      setPullDistance(0);
+
+      if (shouldRefresh && !refreshingRef.current) {
+        setPullRefreshing(true);
+        void fetchNewsRef.current(true);
+      }
+    };
+
+    el.addEventListener('touchstart', onTouchStart, {passive: true});
+    el.addEventListener('touchmove', onTouchMove, {passive: false});
+    el.addEventListener('touchend', onTouchEnd, {passive: true});
+    el.addEventListener('touchcancel', onTouchEnd, {passive: true});
+
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [isFeedTab]);
 
   useEffect(() => {
     if (!selectedSourceId || feedScope === 'saved' || loading) return;
@@ -256,6 +371,22 @@ export default function App() {
     });
   };
 
+  const handleOpenArticle = useCallback(
+    (article: NewsArticle) => {
+      setReadIds((prev) => {
+        const safePrev = Array.isArray(prev) ? prev.filter((id) => typeof id === 'string') : [];
+        return [article.id, ...safePrev.filter((id) => id !== article.id)].slice(0, MAX_READ_HISTORY);
+      });
+      setActiveReaderArticle(article);
+    },
+    [setReadIds],
+  );
+
+  const handleClearReadHistory = useCallback(() => {
+    setReadIds([]);
+    setHideRead(false);
+  }, [setReadIds]);
+
   const handleSelectSourceFromDirectory = (sourceId: string) => {
     setSelectedSourceId(sourceId);
     setCategory('SVE');
@@ -311,6 +442,10 @@ export default function App() {
       );
     }
 
+    if (hideRead) {
+      base = base.filter((a) => !readIdSet.has(a.id));
+    }
+
     const sorted = [...base];
     if (sortMode === 'popular') {
       sorted.sort((a, b) => b.popularityScore - a.popularityScore);
@@ -324,15 +459,28 @@ export default function App() {
     category,
     favoriteIds,
     feedScope,
+    hideRead,
+    readIdSet,
     savedEntries,
     searchQuery,
     selectedSourceId,
     sortMode,
   ]);
 
-  const visibleArticles = useMemo(
-    () => displayedArticles.slice(0, visibleCount),
-    [displayedArticles, visibleCount],
+  const shouldCluster =
+    isFeedTab && !selectedSourceId && feedScope !== 'saved' && !searchQuery.trim();
+
+  const clusteredArticles = useMemo(
+    () =>
+      shouldCluster
+        ? clusterSimilarStories(displayedArticles)
+        : displayedArticles.map((lead) => ({lead, related: []})),
+    [displayedArticles, shouldCluster],
+  );
+
+  const visibleClusters = useMemo(
+    () => clusteredArticles.slice(0, visibleCount),
+    [clusteredArticles, visibleCount],
   );
 
   useEffect(() => {
@@ -340,7 +488,7 @@ export default function App() {
     if (
       !sentinel ||
       !isFeedTab ||
-      visibleCount >= displayedArticles.length ||
+      visibleCount >= clusteredArticles.length ||
       typeof IntersectionObserver === 'undefined'
     ) {
       return;
@@ -357,7 +505,7 @@ export default function App() {
 
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [displayedArticles.length, isFeedTab, visibleCount]);
+  }, [clusteredArticles.length, isFeedTab, visibleCount]);
 
   const navItems: Array<{id: ActiveTab; label: string; icon: typeof Newspaper}> = [
     {id: 'najnovije', label: 'Najnovije', icon: Newspaper},
@@ -428,7 +576,46 @@ export default function App() {
 
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-4 pb-24 lg:pb-12">
         {isFeedTab && (
-          <div className="space-y-5">
+          <div ref={feedContainerRef} className="space-y-5">
+            {(pullDistance > 4 || pullRefreshing) && (
+              <div
+                aria-live="polite"
+                className="overflow-hidden flex items-center justify-center"
+                style={{
+                  height: pullRefreshing ? 40 : Math.max(24, Math.min(48, pullDistance * 0.72)),
+                }}
+              >
+                <div
+                  className="inline-flex items-center gap-2 text-xs font-medium text-neutral-300 transition-opacity duration-150"
+                  style={{
+                    opacity: pullRefreshing
+                      ? 1
+                      : Math.min(1, Math.max(0.25, pullDistance / PULL_REFRESH_THRESHOLD)),
+                    transform: pullRefreshing
+                      ? 'translate3d(0, 0, 0)'
+                      : `translate3d(0, ${Math.min(6, pullDistance * 0.08)}px, 0)`,
+                  }}
+                >
+                  {pullRefreshing ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#FF7A00]" />
+                      <span>Osvežavanje vesti...</span>
+                    </>
+                  ) : pullDistance >= PULL_REFRESH_THRESHOLD ? (
+                    <>
+                      <ArrowDown className="w-3.5 h-3.5 text-[#FF7A00] rotate-180 transition-transform duration-150" />
+                      <span className="text-[#FF7A00]">Pusti za osvežavanje</span>
+                    </>
+                  ) : (
+                    <>
+                      <ArrowDown className="w-3.5 h-3.5 text-neutral-400 transition-transform duration-150" />
+                      <span>Povuci za osvežavanje</span>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Category Tab Strip */}
             <div className="border-b border-white/[0.08] -mx-4 px-4 sm:mx-0 sm:px-0">
               <div
@@ -449,7 +636,7 @@ export default function App() {
                         active ? 'text-[#FF7A00]' : 'text-neutral-400 hover:text-neutral-200'
                       }`}
                     >
-                      {cat.label}
+                      {convertSerbianScript(cat.label, scriptMode)}
                       {active && (
                         <span className="absolute bottom-0 inset-x-0 h-0.5 bg-[#FF7A00]" />
                       )}
@@ -459,8 +646,8 @@ export default function App() {
               </div>
             </div>
 
-            {/* Feed Scope, Source Selector & Search Toolbar */}
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            {/* Feed Scope, Source Selector, Script Switcher, Unread Filter & Search Toolbar */}
+            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5">
                 <div className="inline-flex items-center p-1 rounded-xl bg-[#161616] border border-white/[0.08]">
                   <button
@@ -520,6 +707,63 @@ export default function App() {
                         : 'Svi izvori'
                   }
                 />
+
+                {/* Segmented Script Switcher: Orig | Lat | Ћир */}
+                <div
+                  role="group"
+                  aria-label="Pismo prikaza vesti"
+                  className="inline-flex items-center p-1 rounded-xl bg-[#161616] border border-white/[0.08]"
+                >
+                  {(
+                    [
+                      {id: 'original', label: 'Orig'},
+                      {id: 'latin', label: 'Lat'},
+                      {id: 'cyrillic', label: 'Ћир'},
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setScriptMode(opt.id)}
+                      aria-pressed={scriptMode === opt.id}
+                      className={`px-2.5 py-1.5 min-h-[36px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                        scriptMode === opt.id
+                          ? 'bg-[#FF7A00] text-black font-semibold'
+                          : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Unread Filter Toggle & Clear Read History */}
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setHideRead((v) => !v)}
+                    aria-pressed={hideRead}
+                    className={`min-h-[40px] px-3 inline-flex items-center gap-1.5 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      hideRead
+                        ? 'bg-[#FF7A00] border-[#FF7A00] text-black font-semibold'
+                        : 'bg-[#161616] border-white/[0.08] text-neutral-300 hover:text-white hover:border-white/25'
+                    }`}
+                  >
+                    <EyeOff className="w-3.5 h-3.5" />
+                    <span>Nepročitane</span>
+                  </button>
+
+                  {readIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearReadHistory}
+                      title="Resetuj istoriju pročitanih vesti"
+                      className="min-h-[40px] px-2.5 inline-flex items-center rounded-xl text-xs text-neutral-400 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                    >
+                      Očisti pročitane ({readIds.length})
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="relative w-full md:w-72">
@@ -555,7 +799,7 @@ export default function App() {
                   ))}
                 </div>
               </div>
-            ) : errorMsg && displayedArticles.length === 0 ? (
+            ) : errorMsg && clusteredArticles.length === 0 ? (
               <div className="rounded-2xl bg-[#161616] border border-white/[0.08] p-8 text-center">
                 <p className="text-sm text-neutral-300">{errorMsg}</p>
                 <button
@@ -566,35 +810,57 @@ export default function App() {
                   Pokušaj ponovo
                 </button>
               </div>
-            ) : displayedArticles.length === 0 ? (
+            ) : clusteredArticles.length === 0 ? (
               <div className="rounded-2xl bg-[#161616] border border-white/[0.08] p-8 text-center">
                 <p className="font-display text-lg font-semibold text-white">
                   {feedScope === 'saved'
                     ? 'Nema sačuvanih vesti'
-                    : 'Nema vesti za izabrani filter'}
+                    : hideRead
+                      ? 'Sve vesti u ovom prikazu su pročitane'
+                      : 'Nema vesti za izabrani filter'}
                 </p>
                 <p className="mt-1.5 text-sm text-neutral-400">
                   {feedScope === 'saved'
                     ? 'Dodirni ikonicu obeleživača na bilo kojoj vesti da je sačuvaš za offline čitanje.'
-                    : 'Promeni kategoriju, pretragu ili uključi sve portale.'}
+                    : hideRead
+                      ? 'Isključi filter nepročitanih vesti ili očisti istoriju čitanja.'
+                      : 'Promeni kategoriju, pretragu ili uključi sve portale.'}
                 </p>
-                {feedScope === 'favorites' && (
-                  <button
-                    type="button"
-                    onClick={() => setFeedScope('all')}
-                    className="mt-4 inline-flex items-center justify-center h-10 px-5 rounded-xl bg-[#FF7A00] text-black text-sm font-semibold"
-                  >
-                    Prikaži sve portale
-                  </button>
-                )}
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+                  {hideRead && (
+                    <button
+                      type="button"
+                      onClick={() => setHideRead(false)}
+                      className="inline-flex items-center justify-center h-10 px-5 rounded-xl bg-[#FF7A00] text-black text-sm font-semibold"
+                    >
+                      Prikaži i pročitane
+                    </button>
+                  )}
+                  {feedScope === 'favorites' && (
+                    <button
+                      type="button"
+                      onClick={() => setFeedScope('all')}
+                      className={`inline-flex items-center justify-center h-10 px-5 rounded-xl text-sm font-semibold ${
+                        hideRead
+                          ? 'bg-[#1E1E1E] border border-white/10 text-white hover:border-white/25'
+                          : 'bg-[#FF7A00] text-black'
+                      }`}
+                    >
+                      Prikaži sve portale
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
               <div className="space-y-5">
                 {/* Featured Lead Card */}
                 <NewsCard
-                  article={visibleArticles[0]}
-                  onOpen={setActiveReaderArticle}
-                  isSaved={savedMap.has(visibleArticles[0].id)}
+                  article={visibleClusters[0].lead}
+                  relatedArticles={visibleClusters[0].related}
+                  onOpen={handleOpenArticle}
+                  isSaved={savedMap.has(visibleClusters[0].lead.id)}
+                  isRead={readIdSet.has(visibleClusters[0].lead.id)}
+                  scriptMode={scriptMode}
                   onToggleSave={(art) => handleToggleSaveArticle(art)}
                   featured
                   priority
@@ -602,14 +868,17 @@ export default function App() {
                 />
 
                 {/* Grid of Remaining Articles */}
-                {visibleArticles.length > 1 && (
+                {visibleClusters.length > 1 && (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                    {visibleArticles.slice(1).map((article, idx) => (
+                    {visibleClusters.slice(1).map((cluster, idx) => (
                       <NewsCard
-                        key={article.id}
-                        article={article}
-                        onOpen={setActiveReaderArticle}
-                        isSaved={savedMap.has(article.id)}
+                        key={cluster.lead.id}
+                        article={cluster.lead}
+                        relatedArticles={cluster.related}
+                        onOpen={handleOpenArticle}
+                        isSaved={savedMap.has(cluster.lead.id)}
+                        isRead={readIdSet.has(cluster.lead.id)}
+                        scriptMode={scriptMode}
                         onToggleSave={(art) => handleToggleSaveArticle(art)}
                         priority={idx < 3}
                         rank={activeTab === 'najcitanije' ? idx + 2 : undefined}
@@ -618,14 +887,14 @@ export default function App() {
                   </div>
                 )}
 
-                {visibleCount < displayedArticles.length && (
+                {visibleCount < clusteredArticles.length && (
                   <div ref={loadMoreSentinelRef} className="pt-4 flex justify-center">
                     <button
                       type="button"
                       onClick={() => setVisibleCount((prev) => prev + 18)}
                       className="h-11 px-6 rounded-xl bg-[#161616] border border-white/10 text-xs font-medium text-neutral-200 hover:text-white hover:border-white/25 transition-colors"
                     >
-                      Prikaži još vesti ({displayedArticles.length - visibleCount})
+                      Prikaži još vesti ({clusteredArticles.length - visibleCount})
                     </button>
                   </div>
                 )}
@@ -701,6 +970,7 @@ export default function App() {
         savedContent={
           activeReaderArticle ? savedMap.get(activeReaderArticle.id)?.parsed : null
         }
+        scriptMode={scriptMode}
       />
 
       <OfflineIndicator />

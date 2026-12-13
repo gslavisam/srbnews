@@ -9,6 +9,7 @@ import {
 import {useEffect, useRef, useState} from 'react';
 import {useLocalStorage} from '../hooks/useLocalStorage';
 import {cleanDecodedText} from '../shared/htmlEntities';
+import {convertSerbianScript, type SerbianScriptMode} from '../shared/serbianScript';
 import type {NewsArticle, ParsedArticleResponse} from '../shared/types';
 import {formatExactDateTime, formatSerbianRelativeTime} from '../utils/time';
 
@@ -18,6 +19,7 @@ interface ReaderModalProps {
   isSaved: boolean;
   onToggleSave: (article: NewsArticle, parsed?: ParsedArticleResponse | null) => void;
   savedContent?: ParsedArticleResponse | null;
+  scriptMode?: SerbianScriptMode;
 }
 
 const FONT_SIZES = [
@@ -71,6 +73,7 @@ export function ReaderModal({
   isSaved,
   onToggleSave,
   savedContent,
+  scriptMode = 'original',
 }: ReaderModalProps) {
   const [fontStep, setFontStep] = useLocalStorage<number>('novine_srb_reader_font_step', 1);
   const [parsed, setParsed] = useState<ParsedArticleResponse | null>(null);
@@ -284,9 +287,22 @@ export function ReaderModal({
   if (!article) return null;
 
   const displayImage = (!imgFailed && (article.imageUrl || parsed?.leadImage)) || null;
-  const displayTitle = cleanDecodedText(parsed?.title || article.title);
-  const displayByline = parsed?.byline ? cleanDecodedText(parsed.byline) : null;
-  const displaySummary = article.summary ? cleanDecodedText(article.summary) : '';
+  const displayTitle = convertSerbianScript(
+    cleanDecodedText(parsed?.title || article.title),
+    scriptMode,
+  );
+  const displayByline = parsed?.byline
+    ? convertSerbianScript(cleanDecodedText(parsed.byline), scriptMode)
+    : null;
+  const displaySummary = article.summary
+    ? convertSerbianScript(cleanDecodedText(article.summary), scriptMode)
+    : '';
+  const displaySourceShort = convertSerbianScript(article.sourceShortName, scriptMode);
+  const displaySourceName = convertSerbianScript(article.sourceName, scriptMode);
+  const displayRelTime = convertSerbianScript(
+    formatSerbianRelativeTime(article.publishedTimestamp),
+    scriptMode,
+  );
   const safeStep = Math.min(Math.max(fontStep, 0), FONT_SIZES.length - 1);
   const activeFont = FONT_SIZES[safeStep];
   const textSizeClass = activeFont.body;
@@ -426,17 +442,17 @@ export function ReaderModal({
       <main className="max-w-3xl mx-auto px-4 sm:px-6 pt-6 pb-20">
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="font-semibold tracking-wider text-[#FF7A00]">
-            {article.sourceShortName}
+            {displaySourceShort}
           </span>
           <span className="text-neutral-600" aria-hidden="true">
             ·
           </span>
-          <span className="text-neutral-400">{article.sourceName}</span>
+          <span className="text-neutral-400">{displaySourceName}</span>
           <span className="text-neutral-600" aria-hidden="true">
             ·
           </span>
           <span className="font-mono-tabular text-neutral-400">
-            {formatSerbianRelativeTime(article.publishedTimestamp)}
+            {displayRelTime}
           </span>
         </div>
 
@@ -479,7 +495,7 @@ export function ReaderModal({
             </div>
           ) : parsed && parsed.blocks.length > 0 ? (
             parsed.blocks.map((block, idx) => {
-              const blockText = cleanDecodedText(block.text);
+              const blockText = convertSerbianScript(cleanDecodedText(block.text), scriptMode);
               if (block.type === 'h2') {
                 return (
                   <h2
@@ -537,7 +553,7 @@ export function ReaderModal({
                 rel="noopener noreferrer"
                 className="inline-flex items-center justify-center gap-2 h-11 px-5 rounded-xl bg-[#FF7A00] text-black text-sm font-semibold hover:bg-[#ff8c1a] transition-colors"
               >
-                Otvori na {article.sourceName}
+                Otvori na {displaySourceName}
                 <ExternalLink className="w-4 h-4" />
               </a>
             </div>
@@ -547,7 +563,7 @@ export function ReaderModal({
         {!loading && parsed && parsed.blocks.length > 0 && (
           <div className="mt-10 pt-6 border-t border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <p className="text-xs text-neutral-500">
-              Izvor: {article.sourceName} · Čist prikaz članka
+              Izvor: {displaySourceName} · Čist prikaz članka
             </p>
             <a
               href={article.link}
@@ -555,7 +571,7 @@ export function ReaderModal({
               rel="noopener noreferrer"
               className="inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl bg-[#161616] border border-white/10 text-xs font-medium text-neutral-200 hover:text-white hover:border-white/25 transition-colors"
             >
-              Pročitaj na sajtu {article.sourceShortName}
+              Pročitaj na sajtu {displaySourceShort}
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           </div>
