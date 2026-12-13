@@ -307,7 +307,7 @@ export const SOURCES_CATALOG: NewsSource[] = [
     shortName: 'SK',
     group: 'Sportski',
     websiteUrl: 'https://sportklub.n1info.rs',
-    allowedDomains: ['sportklub.n1info.rs', 'n1info.rs'],
+    allowedDomains: ['sportklub.rs', 'www.sportklub.rs', 'sportklub.n1info.rs', 'n1info.rs'],
     accentColor: '#FF7A00',
     description: 'Fudbal, košarka, tenis, Evroliga i najvažniji sportski prenosi.',
     feeds: [{url: 'https://sportklub.n1info.rs/feed/', category: 'SPORT'}],

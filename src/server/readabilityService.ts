@@ -3,6 +3,12 @@ import {GoogleDecoder} from 'google-news-url-decoder';
 import {cleanDecodedText} from '../shared/htmlEntities.ts';
 import {SOURCES_CATALOG} from '../shared/sources.ts';
 import type {ParsedArticleResponse, ReaderBlock} from '../shared/types.ts';
+import {
+  cleanArticleDom,
+  cleanByline,
+  extractPortalArticle,
+  filterReaderBlocks,
+} from './articleExtractors.ts';
 
 const ALLOWED_DOMAINS = new Set<string>(
   SOURCES_CATALOG.flatMap((s) => s.allowedDomains.map((d) => d.toLowerCase())),
@@ -259,127 +265,16 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
 
     const leadImage = sanitizeHttpImageUrl(ogImage, currentUrl.toString());
 
-    const isTanjug =
-      currentUrl.hostname === 'tanjug.rs' || currentUrl.hostname.endsWith('.tanjug.rs');
-    const isB92 =
-      currentUrl.hostname === 'b92.net' || currentUrl.hostname.endsWith('.b92.net');
-    const isBlic =
-      currentUrl.hostname === 'blic.rs' || currentUrl.hostname.endsWith('.blic.rs');
-
-    if (isTanjug || isB92 || isBlic) {
-      const container = doc.querySelector(isBlic ? '.article__text' : '.single-news-content');
-      if (container) {
-        container
-          .querySelectorAll(
-            '.full-news-label, .single-news-tags, .tags-wrapper, .tags-box, .google-source-wrapper, .banner, .banner-wrapper, .wrapperAd, .single-news-share, .single-news-comments, .comments-title, .btn-center, .related-news, .related-articles, .article__author, .audio-player, .article__related, .article__images, .pulsembed_embed, .news__image, article.news, script, style',
-          )
-          .forEach((el) => el.remove());
-
-        if (isB92) {
-          container.querySelectorAll('li').forEach((li) => {
-            const link = li.children.length === 1 && li.children[0].tagName === 'A'
-              ? li.children[0]
-              : null;
-            if (link && (li.textContent || '').trim() === (link.textContent || '').trim()) {
-              li.remove();
-            }
-          });
-        }
-
-        if (isBlic) {
-          container.querySelectorAll('p, li').forEach((node) => {
-            const nodeText = cleanDecodedText(node.textContent || '');
-            if (!nodeText || /^BONUS VIDEO\s*:/i.test(nodeText)) {
-              node.remove();
-              return;
-            }
-            const anchors = node.querySelectorAll('a');
-            if (anchors.length === 1) {
-              const linkText = cleanDecodedText(anchors[0].textContent || '');
-              const linkRatio = linkText.length / Math.max(1, nodeText.length);
-              if (
-                linkText &&
-                (linkRatio >= 0.85 ||
-                  (linkText.length >= 25 && /pratite u našem (?:blogu|uživo)/i.test(nodeText)))
-              ) {
-                node.remove();
-              }
-            }
-          });
-        }
-
-        const blocks = extractBlocksFromArticleHtml(container.innerHTML, JSDOM).filter((b) => {
-          if (isB92) {
-            if (/^Tražite još vesti za temu\b/i.test(b.text)) return false;
-            if (/^Sve najnovije (?:vesti|informacije)\b.*\bB92\.net UŽIVO/i.test(b.text)) return false;
-          }
-          if (isBlic && /^BONUS VIDEO\s*:/i.test(b.text)) {
-            return false;
-          }
-          return true;
-        });
-
-        if (isB92) {
-          const leadDesc = cleanDecodedText(
-            doc.querySelector('.single-news-short-description')?.textContent || '',
-          );
-          if (
-            leadDesc.length >= 20 &&
-            (!blocks[0] || !blocks[0].text.toLowerCase().startsWith(leadDesc.slice(0, 40).toLowerCase()))
-          ) {
-            blocks.unshift({type: 'p', text: leadDesc});
-          }
-        }
-
-        if (blocks.length > 0) {
-          const h1Clone = doc
-            .querySelector('h1.single-news-title, h1.article__title, h1')
-            ?.cloneNode(true) as Element | undefined;
-          h1Clone?.querySelectorAll('.live-label, .live-dot').forEach((el) => el.remove());
-          const rawTitle =
-            h1Clone?.textContent ||
-            doc.querySelector('meta[property="og:title"]')?.getAttribute('content') ||
-            doc.title ||
-            '';
-          let rawAuthor = '';
-          if (isB92) {
-            rawAuthor = cleanDecodedText(
-              doc.querySelector('.single-news-author, .author-source')?.textContent || '',
-            )
-              .replace(/^(Autor|Izvor)\s*:\s*/i, '')
-              .trim();
-          } else if (isBlic) {
-            rawAuthor = cleanDecodedText(
-              doc.querySelector('.article__author-name')?.textContent || '',
-            );
-          }
-          result = {
-            title: cleanDecodedText(rawTitle),
-            byline: rawAuthor || null,
-            siteName: isTanjug ? 'Tanjug' : isB92 ? 'B92' : 'Blic',
-            publishedTime:
-              doc.querySelector('meta[property="article:published_time"]')?.getAttribute('content') ||
-              null,
-            leadImage,
-            excerpt: null,
-            blocks: blocks.slice(0, 80),
-            url: currentUrl.toString(),
-            fallbackOnly: false,
-          };
-          articleCache.set(readableUrl.toString(), {
-            expiresAt: Date.now() + 15 * 60 * 1000,
-            data: result,
-          });
-          return result;
-        }
-      }
+    const portalResult = extractPortalArticle(doc, currentUrl, leadImage);
+    if (portalResult) {
+      articleCache.set(readableUrl.toString(), {
+        expiresAt: Date.now() + 15 * 60 * 1000,
+        data: portalResult,
+      });
+      return portalResult;
     }
 
-    doc
-      .querySelectorAll(
-        '.latest-sidebar, .latest-news-sidebar, .sidebar, .news-slider, .news-item-title, .news-item-time, .news-item-description, .news-box, .news-list-carousel, article.news-item, article.news, .single-related-news, .single-category-box, .other-news-wrapper, .single-news-tags, .tags-box, .single-news-share, .single-news-comments, .google-source-wrapper, .banner, .banner-wrapper, .wrapperAd, .full-news-label, .tags-wrapper, .related-news, .related-articles, .article__related, .article__images, .audio-player, .pulsembed_embed, .exchange__widget',
-      )
-      .forEach((el) => el.remove());
+    cleanArticleDom(doc);
 
     const reader = new Readability(doc);
     const article = reader.parse();
@@ -398,18 +293,11 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
       };
     }
 
-    const rawByline = article.byline ? cleanDecodedText(article.byline) : null;
-    const cleanByline = rawByline
-      ? rawByline
-          .replace(/(Pon|Uto|Sre|Čet|Pet|Sub|Ned),?\s*\d{1,2}\.\d{1,2}\.\d{4}\.?.*$/i, '')
-          .replace(/Komentariši.*$/i, '')
-          .trim()
-      : null;
-
-    const blocks = extractBlocksFromArticleHtml(article.content, JSDOM);
+    const byline = cleanByline(article.byline);
+    const blocks = filterReaderBlocks(extractBlocksFromArticleHtml(article.content, JSDOM));
     result = {
       title: cleanDecodedText(article.title || doc.title || ''),
-      byline: cleanByline || null,
+      byline,
       siteName: article.siteName ? cleanDecodedText(article.siteName) : currentUrl.hostname,
       publishedTime: article.publishedTime || null,
       leadImage,
@@ -424,7 +312,7 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
       extractMetaRegex(html, 'property', 'og:image') ||
       extractMetaRegex(html, 'name', 'twitter:image');
     const leadImage = sanitizeHttpImageUrl(rawOgImage, currentUrl.toString());
-    const blocks = extractBlocksRegex(html);
+    const blocks = filterReaderBlocks(extractBlocksRegex(html));
     result = {
       title: titleMatch?.[1] ? cleanDecodedText(titleMatch[1]) : '',
       byline: null,
