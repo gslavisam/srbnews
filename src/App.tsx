@@ -159,10 +159,12 @@ export default function App() {
   const [pullDistance, setPullDistance] = useState<number>(0);
   const [pullRefreshing, setPullRefreshing] = useState<boolean>(false);
   const [categorySwipeX, setCategorySwipeX] = useState<number>(0);
+  const [showFloatingPicker, setShowFloatingPicker] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeReaderArticle, setActiveReaderArticle] = useState<NewsArticle | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const feedContainerRef = useRef<HTMLDivElement | null>(null);
+  const sourceToolbarRef = useRef<HTMLDivElement | null>(null);
   const categoryTabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
   const pullDistanceRef = useRef<number>(0);
@@ -335,6 +337,24 @@ export default function App() {
       activeTabBtn.scrollIntoView({behavior: 'smooth', inline: 'center', block: 'nearest'});
     }
   }, [category]);
+
+  useEffect(() => {
+    const toolbarEl = sourceToolbarRef.current;
+    if (!isFeedTab || !toolbarEl || typeof IntersectionObserver === 'undefined') {
+      setShowFloatingPicker(false);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setShowFloatingPicker(!entry.isIntersecting && window.scrollY > 80);
+      },
+      {threshold: 0, rootMargin: '-56px 0px 0px 0px'},
+    );
+
+    observer.observe(toolbarEl);
+    return () => observer.disconnect();
+  }, [isFeedTab]);
 
   useEffect(() => {
     const el = feedContainerRef.current;
@@ -588,6 +608,13 @@ export default function App() {
     setReadIds([]);
     setReadFilter('all');
   }, [setReadFilter, setReadIds]);
+
+  const handleSelectSourceFromFeed = useCallback((sourceId: string | null) => {
+    setSelectedSourceId(sourceId);
+    if (window.scrollY > 140) {
+      window.scrollTo({top: 0, behavior: 'smooth'});
+    }
+  }, []);
 
   const handleSelectSourceFromDirectory = (sourceId: string) => {
     setSelectedSourceId(sourceId);
@@ -1046,11 +1073,11 @@ export default function App() {
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div ref={sourceToolbarRef} className="flex items-center gap-2 min-w-0">
                     <SourcePicker
                       sources={dropdownSources}
                       selectedSourceId={selectedSourceId}
-                      onSelectSource={setSelectedSourceId}
+                      onSelectSource={handleSelectSourceFromFeed}
                       allLabel={
                         feedScope === 'favorites'
                           ? 'Svi odabrani izvori'
@@ -1355,6 +1382,26 @@ export default function App() {
           })}
         </div>
       </nav>
+
+      {isFeedTab &&
+        showFloatingPicker &&
+        !activeReaderArticle &&
+        !settingsOpen &&
+        dropdownSources.length > 0 && (
+          <SourcePicker
+            floating
+            sources={dropdownSources}
+            selectedSourceId={selectedSourceId}
+            onSelectSource={handleSelectSourceFromFeed}
+            allLabel={
+              feedScope === 'favorites'
+                ? 'Svi odabrani izvori'
+                : feedScope === 'saved'
+                  ? 'Svi sačuvani izvori'
+                  : 'Svi izvori'
+            }
+          />
+        )}
 
       <ReaderModal
         article={activeReaderArticle}

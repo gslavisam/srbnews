@@ -1,4 +1,4 @@
-import {Check, ChevronDown, Search, X} from 'lucide-react';
+import {Check, ChevronDown, ChevronUp, Layers, Search, X} from 'lucide-react';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import type {NewsSource} from '../shared/types';
@@ -8,6 +8,7 @@ interface SourcePickerProps {
   selectedSourceId: string | null;
   onSelectSource: (sourceId: string | null) => void;
   allLabel: string;
+  floating?: boolean;
 }
 
 export function SourcePicker({
@@ -15,6 +16,7 @@ export function SourcePicker({
   selectedSourceId,
   onSelectSource,
   allLabel,
+  floating = false,
 }: SourcePickerProps) {
   const [open, setOpen] = useState(false);
   const [filterText, setFilterText] = useState('');
@@ -183,25 +185,58 @@ export function SourcePicker({
   );
 
   return (
-    <div ref={containerRef} className="relative min-w-[180px] sm:min-w-[220px] flex-1 sm:flex-initial">
+    <div
+      ref={containerRef}
+      className={
+        floating
+          ? 'fixed right-4 bottom-[calc(72px+env(safe-area-inset-bottom,0px))] lg:bottom-6 lg:right-6 z-30'
+          : 'relative min-w-[180px] sm:min-w-[220px] flex-1 sm:flex-initial'
+      }
+    >
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label="Filtriraj vesti po izvoru"
-        className={`w-full min-h-[44px] px-3.5 rounded-xl bg-[#161616] border text-sm font-medium inline-flex items-center justify-between gap-2 transition-colors focus:outline-none focus:border-[#FF7A00] ${
-          selectedSource
-            ? 'border-[#FF7A00]/60 text-[#FF7A00]'
-            : 'border-white/[0.08] text-neutral-200 hover:border-white/20'
-        }`}
+        className={
+          floating
+            ? `min-h-[44px] px-3.5 rounded-xl bg-[#161616]/95 backdrop-blur-md border text-sm font-medium inline-flex items-center gap-2 shadow-2xl transition-colors focus:outline-none focus:border-[#FF7A00] ${
+                selectedSource
+                  ? 'border-[#FF7A00]/65 text-[#FF7A00]'
+                  : 'border-white/15 text-neutral-100 hover:border-white/30'
+              }`
+            : `w-full min-h-[44px] px-3.5 rounded-xl bg-[#161616] border text-sm font-medium inline-flex items-center justify-between gap-2 transition-colors focus:outline-none focus:border-[#FF7A00] ${
+                selectedSource
+                  ? 'border-[#FF7A00]/60 text-[#FF7A00]'
+                  : 'border-white/[0.08] text-neutral-200 hover:border-white/20'
+              }`
+        }
       >
-        <span className="truncate whitespace-nowrap">{selectedSource ? selectedSource.name : allLabel}</span>
-        <ChevronDown
-          className={`w-4 h-4 text-neutral-400 shrink-0 transition-transform duration-150 ${
-            open ? 'rotate-180 text-[#FF7A00]' : ''
-          }`}
-        />
+        {floating ? (
+          <>
+            <Layers className="w-4 h-4 text-[#FF7A00] shrink-0" />
+            <span className="max-w-[130px] truncate whitespace-nowrap">
+              {selectedSource ? selectedSource.shortName : 'Izvori'}
+            </span>
+            <ChevronUp
+              className={`w-4 h-4 text-neutral-400 shrink-0 transition-transform duration-150 ${
+                open ? 'rotate-180 text-[#FF7A00]' : ''
+              }`}
+            />
+          </>
+        ) : (
+          <>
+            <span className="truncate whitespace-nowrap">
+              {selectedSource ? selectedSource.name : allLabel}
+            </span>
+            <ChevronDown
+              className={`w-4 h-4 text-neutral-400 shrink-0 transition-transform duration-150 ${
+                open ? 'rotate-180 text-[#FF7A00]' : ''
+              }`}
+            />
+          </>
+        )}
       </button>
 
       {open &&
@@ -245,7 +280,11 @@ export function SourcePicker({
         )}
 
       {open && !isMobile && (
-        <div className="absolute left-0 top-full mt-2 z-50 w-80 max-h-[420px] rounded-2xl bg-[#161616] border border-white/15 shadow-2xl flex flex-col overflow-hidden">
+        <div
+          className={`absolute right-0 z-50 w-80 max-h-[420px] rounded-2xl bg-[#161616] border border-white/15 shadow-2xl flex flex-col overflow-hidden ${
+            floating ? 'bottom-full mb-2' : 'left-0 right-auto top-full mt-2'
+          }`}
+        >
           {listContent}
         </div>
       )}
