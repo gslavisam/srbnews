@@ -20,6 +20,7 @@
     background-color: #000000;
     color: #f5f5f5;
     overscroll-behavior-y: contain;
+    overscroll-behavior-x: none;
   }
 }
 

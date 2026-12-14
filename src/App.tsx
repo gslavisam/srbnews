@@ -349,6 +349,7 @@ export default function App() {
     let touchStart: {
       x: number;
       y: number;
+      lastDx: number;
       time: number;
       startedAtTop: boolean;
       mode: 'undecided' | 'pull' | 'swipe-x' | 'scroll';
@@ -372,6 +373,7 @@ export default function App() {
       touchStart = {
         x: t.clientX,
         y: t.clientY,
+        lastDx: 0,
         time: Date.now(),
         startedAtTop: window.scrollY <= 2,
         mode: 'undecided',
@@ -392,23 +394,28 @@ export default function App() {
       const t = e.touches[0];
       const dx = t.clientX - touchStart.x;
       const dy = t.clientY - touchStart.y;
+      touchStart.lastDx = dx;
 
       if (touchStart.mode === 'undecided') {
-        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+        const absDx = Math.abs(dx);
+        const absDy = Math.abs(dy);
+        if (absDx < 8 && absDy < 8) {
           return;
         }
-        if (Math.abs(dx) > Math.abs(dy) * 1.25 && Math.abs(dx) > 14) {
+        if (absDx >= 8 && absDx >= absDy * 0.85) {
           touchStart.mode = 'swipe-x';
         } else if (
           touchStart.startedAtTop &&
           !refreshingRef.current &&
           window.scrollY <= 2 &&
-          dy > 10 &&
-          dy > Math.abs(dx) * 1.3
+          dy >= 10 &&
+          dy > absDx * 1.25
         ) {
           touchStart.mode = 'pull';
-        } else {
+        } else if (absDy >= 12 && absDy > absDx * 1.25) {
           touchStart.mode = 'scroll';
+          return;
+        } else {
           return;
         }
       }
@@ -432,8 +439,8 @@ export default function App() {
         const curIdx = NEWS_CATEGORIES.findIndex((c) => c.id === categoryRef.current);
         const atStartEdge = dx > 0 && curIdx <= 0;
         const atEndEdge = dx < 0 && curIdx >= NEWS_CATEGORIES.length - 1;
-        const factor = atStartEdge || atEndEdge ? 0.12 : 0.28;
-        const clamped = Math.max(-48, Math.min(48, dx * factor));
+        const factor = atStartEdge || atEndEdge ? 0.14 : 0.35;
+        const clamped = Math.max(-54, Math.min(54, dx * factor));
         categorySwipeXRef.current = clamped;
         setCategorySwipeX(clamped);
       }
@@ -443,6 +450,7 @@ export default function App() {
       if (!touchStart) return;
       const endedMode = touchStart.mode;
       const startX = touchStart.x;
+      const lastDx = touchStart.lastDx;
       const startTime = touchStart.time;
       touchStart = null;
 
@@ -459,13 +467,13 @@ export default function App() {
 
       if (endedMode === 'swipe-x') {
         const endTouch = e.changedTouches?.[0];
-        const rawDx = endTouch ? endTouch.clientX - startX : categorySwipeXRef.current / 0.28;
+        const rawDx = endTouch ? endTouch.clientX - startX : lastDx;
         const elapsed = Math.max(1, Date.now() - startTime);
         const velocity = Math.abs(rawDx) / elapsed;
         categorySwipeXRef.current = 0;
         setCategorySwipeX(0);
 
-        const triggered = Math.abs(rawDx) >= 54 || (Math.abs(rawDx) >= 28 && velocity >= 0.35);
+        const triggered = Math.abs(rawDx) >= 34 || (Math.abs(rawDx) >= 18 && velocity >= 0.22);
         if (!triggered) return;
 
         const curIdx = NEWS_CATEGORIES.findIndex((c) => c.id === categoryRef.current);
@@ -912,7 +920,7 @@ export default function App() {
 
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-4 pb-24 lg:pb-12">
         {isFeedTab && (
-          <div ref={feedContainerRef} className="space-y-5">
+          <div ref={feedContainerRef} className="space-y-5 touch-pan-y overscroll-x-contain">
             {(pullDistance > 4 || pullRefreshing) && (
               <div
                 aria-live="polite"
@@ -1146,7 +1154,7 @@ export default function App() {
             </div>
 
             {/* Feed Content */}
-            {Math.abs(categorySwipeX) > 10 && (() => {
+            {Math.abs(categorySwipeX) > 6 && (() => {
               const curIdx = NEWS_CATEGORIES.findIndex((c) => c.id === category);
               const targetIdx = categorySwipeX < 0 ? curIdx + 1 : curIdx - 1;
               const targetCat = NEWS_CATEGORIES[targetIdx];
