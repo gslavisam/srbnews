@@ -1,12 +1,15 @@
 import {
   ArrowLeft,
   Bookmark,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
   ExternalLink,
   Minus,
   Plus,
   Share2,
 } from 'lucide-react';
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {useLocalStorage} from '../hooks/useLocalStorage';
 import {cleanDecodedText} from '../shared/htmlEntities';
 import {convertSerbianScript, type SerbianScriptMode} from '../shared/serbianScript';
@@ -22,6 +25,9 @@ interface ReaderModalProps {
   scriptMode?: SerbianScriptMode;
   fontStep?: number;
   onChangeFontStep?: (step: number) => void;
+  prevArticle?: NewsArticle | null;
+  nextArticle?: NewsArticle | null;
+  onNavigate?: (article: NewsArticle) => void;
 }
 
 const FONT_SIZES = [
@@ -78,6 +84,9 @@ export function ReaderModal({
   scriptMode = 'original',
   fontStep: controlledFontStep,
   onChangeFontStep,
+  prevArticle = null,
+  nextArticle = null,
+  onNavigate,
 }: ReaderModalProps) {
   const [storedFontStep, setStoredFontStep] = useLocalStorage<number>(
     'novine_srb_reader_font_step',
@@ -132,6 +141,7 @@ export function ReaderModal({
 
     setImgFailed(false);
     setCopied(false);
+    sheetRef.current?.scrollTo({top: 0, behavior: 'auto'});
 
     if (savedContent && savedContent.blocks.length > 0) {
       setParsed(savedContent);
@@ -180,7 +190,13 @@ export function ReaderModal({
   useEffect(() => {
     if (!article) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        onClose();
+      } else if (e.key === 'ArrowLeft' && prevArticle && onNavigate) {
+        onNavigate(prevArticle);
+      } else if (e.key === 'ArrowRight' && nextArticle && onNavigate) {
+        onNavigate(nextArticle);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     document.body.style.overflow = 'hidden';
@@ -188,7 +204,7 @@ export function ReaderModal({
       window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = '';
     };
-  }, [article, onClose]);
+  }, [article, nextArticle, onClose, onNavigate, prevArticle]);
 
   useEffect(() => {
     const el = sheetRef.current;
@@ -300,6 +316,15 @@ export function ReaderModal({
     };
   }, []);
 
+  const estimatedMinutes = useMemo(() => {
+    if (!parsed || parsed.blocks.length === 0) return null;
+    const words = parsed.blocks.reduce((sum, b) => {
+      const count = b.text.trim().split(/\s+/).filter(Boolean).length;
+      return sum + count;
+    }, 0);
+    return Math.max(1, Math.round(words / 200));
+  }, [parsed]);
+
   if (!article) return null;
 
   const displayImage = (!imgFailed && (article.imageUrl || parsed?.leadImage)) || null;
@@ -319,6 +344,9 @@ export function ReaderModal({
     formatSerbianRelativeTime(article.publishedTimestamp),
     scriptMode,
   );
+  const readingTimeLabel = estimatedMinutes
+    ? convertSerbianScript(`~${estimatedMinutes} min čitanja`, scriptMode)
+    : null;
   const safeStep = Math.min(Math.max(fontStep, 0), FONT_SIZES.length - 1);
   const activeFont = FONT_SIZES[safeStep];
   const textSizeClass = activeFont.body;
@@ -486,6 +514,17 @@ export function ReaderModal({
           <time dateTime={article.publishedAt}>
             {formatExactDateTime(article.publishedTimestamp)}
           </time>
+          {readingTimeLabel && (
+            <>
+              <span className="text-neutral-600" aria-hidden="true">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1 text-neutral-300 font-mono-tabular">
+                <Clock className="w-3.5 h-3.5 text-[#FF7A00]" />
+                {readingTimeLabel}
+              </span>
+            </>
+          )}
         </div>
 
         {displayImage && (
@@ -591,6 +630,55 @@ export function ReaderModal({
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           </div>
+        )}
+
+        {onNavigate && (prevArticle || nextArticle) && (
+          <nav
+            aria-label="Navigacija između vesti"
+            className="mt-6 pt-6 border-t border-white/[0.08] grid grid-cols-1 sm:grid-cols-2 gap-3"
+          >
+            {prevArticle ? (
+              <button
+                type="button"
+                onClick={() => onNavigate(prevArticle)}
+                className="group rounded-2xl bg-[#141414] border border-white/[0.08] hover:border-[#FF7A00]/45 p-3.5 text-left transition-colors min-w-0"
+              >
+                <div className="flex items-center gap-1 text-xs font-medium text-neutral-400 group-hover:text-[#FF7A00]">
+                  <ChevronLeft className="w-4 h-4 shrink-0" />
+                  <span>{convertSerbianScript('Prethodna vest', scriptMode)}</span>
+                  <span className="text-neutral-600">·</span>
+                  <span className="text-[#FF7A00] truncate">
+                    {convertSerbianScript(prevArticle.sourceShortName, scriptMode)}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-sm font-semibold text-neutral-200 group-hover:text-white line-clamp-2 leading-snug">
+                  {convertSerbianScript(cleanDecodedText(prevArticle.title), scriptMode)}
+                </p>
+              </button>
+            ) : (
+              <div className="hidden sm:block" />
+            )}
+
+            {nextArticle && (
+              <button
+                type="button"
+                onClick={() => onNavigate(nextArticle)}
+                className="group rounded-2xl bg-[#141414] border border-white/[0.08] hover:border-[#FF7A00]/45 p-3.5 text-left sm:text-right transition-colors min-w-0"
+              >
+                <div className="flex items-center sm:justify-end gap-1 text-xs font-medium text-neutral-400 group-hover:text-[#FF7A00]">
+                  <span className="text-[#FF7A00] truncate">
+                    {convertSerbianScript(nextArticle.sourceShortName, scriptMode)}
+                  </span>
+                  <span className="text-neutral-600">·</span>
+                  <span>{convertSerbianScript('Sledeća vest', scriptMode)}</span>
+                  <ChevronRight className="w-4 h-4 shrink-0" />
+                </div>
+                <p className="mt-1.5 text-sm font-semibold text-neutral-200 group-hover:text-white line-clamp-2 leading-snug">
+                  {convertSerbianScript(cleanDecodedText(nextArticle.title), scriptMode)}
+                </p>
+              </button>
+            )}
+          </nav>
         )}
       </main>
       </div>

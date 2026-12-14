@@ -91,6 +91,7 @@ function SortableSourceRow({
 }
 
 interface FavoritesViewProps {
+  sources?: NewsSource[];
   favoriteIds: string[];
   onReorder: (nextIds: string[]) => void;
   onToggleFavorite: (sourceId: string) => void;
@@ -100,6 +101,7 @@ interface FavoritesViewProps {
 }
 
 export function FavoritesView({
+  sources = SOURCES_CATALOG,
   favoriteIds,
   onReorder,
   onToggleFavorite,
@@ -113,7 +115,7 @@ export function FavoritesView({
     useSensor(KeyboardSensor, {coordinateGetter: sortableKeyboardCoordinates}),
   );
 
-  const sourceMap = new Map(SOURCES_CATALOG.map((s) => [s.id, s]));
+  const sourceMap = new Map(sources.map((s) => [s.id, s]));
   const favoriteSources = favoriteIds
     .map((id) => sourceMap.get(id))
     .filter((s): s is NewsSource => Boolean(s));

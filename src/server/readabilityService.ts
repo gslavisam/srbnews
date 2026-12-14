@@ -13,9 +13,10 @@ import {
 const ALLOWED_DOMAINS = new Set<string>(
   SOURCES_CATALOG.flatMap((s) => s.allowedDomains.map((d) => d.toLowerCase())),
 );
+const CUSTOM_ALLOWED_DOMAINS = new Set<string>();
 const googleDecoder = new GoogleDecoder();
 
-function isPrivateOrBlockedHost(hostname: string): boolean {
+export function isPrivateOrBlockedHost(hostname: string): boolean {
   const lower = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (
     lower === 'localhost' ||
@@ -49,6 +50,20 @@ function isPrivateOrBlockedHost(hostname: string): boolean {
   return false;
 }
 
+export function allowCustomDomain(rawUrlOrHost: string): void {
+  try {
+    const hostname = rawUrlOrHost.includes('://')
+      ? new URL(rawUrlOrHost).hostname.toLowerCase()
+      : rawUrlOrHost.toLowerCase();
+    if (!hostname || isPrivateOrBlockedHost(hostname)) return;
+    const bare = hostname.replace(/^www\./, '');
+    CUSTOM_ALLOWED_DOMAINS.add(hostname);
+    if (bare) CUSTOM_ALLOWED_DOMAINS.add(bare);
+  } catch {
+    // Ignore malformed hostname
+  }
+}
+
 export function isAllowedArticleUrl(rawUrl: string): URL | null {
   try {
     const parsed = new URL(rawUrl);
@@ -60,6 +75,11 @@ export function isAllowedArticleUrl(rawUrl: string): URL | null {
       return null;
     }
     for (const domain of ALLOWED_DOMAINS) {
+      if (hostname === domain || hostname.endsWith(`.${domain}`)) {
+        return parsed;
+      }
+    }
+    for (const domain of CUSTOM_ALLOWED_DOMAINS) {
       if (hostname === domain || hostname.endsWith(`.${domain}`)) {
         return parsed;
       }

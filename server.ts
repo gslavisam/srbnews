@@ -5,7 +5,12 @@ import path from 'node:path';
 import {SOURCES_CATALOG} from './src/shared/sources.ts';
 import type {NewsCategory} from './src/shared/types.ts';
 import {extractReadableArticle, isAllowedArticleUrl} from './src/server/readabilityService.ts';
-import {getAggregatedNews, warmAllFeeds} from './src/server/rssService.ts';
+import {
+  type CustomFeedInput,
+  fetchCustomRssFeeds,
+  getAggregatedNews,
+  warmAllFeeds,
+} from './src/server/rssService.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
@@ -13,6 +18,7 @@ const isProduction = process.env.NODE_ENV === 'production';
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
+  app.use(express.json({limit: '64kb'}));
 
   app.get('/api/health', (_req, res) => {
     res.json({ok: true});
@@ -75,6 +81,22 @@ async function startServer() {
     } catch (error) {
       console.error('Error in /api/article:', error);
       res.status(502).json({error: 'Članak nije dostupan za čist prikaz.'});
+    }
+  });
+
+  app.post('/api/custom-feeds', async (req, res) => {
+    try {
+      const body = req.body as {sources?: CustomFeedInput[]; refresh?: boolean} | undefined;
+      const sources = Array.isArray(body?.sources) ? body.sources : [];
+      if (sources.length === 0) {
+        res.json({articles: [], sourceStatus: {}});
+        return;
+      }
+      const data = await fetchCustomRssFeeds(sources, Boolean(body?.refresh));
+      res.json(data);
+    } catch (error) {
+      console.error('Error in /api/custom-feeds:', error);
+      res.status(500).json({error: 'Nije uspelo učitavanje prilagođenih RSS izvora.'});
     }
   });
 

@@ -4,9 +4,19 @@ import {GoogleDecoder} from 'google-news-url-decoder';
 import {decodeHtmlEntities} from '../shared/htmlEntities.ts';
 import {extractTopicStems} from '../shared/serbianStems.ts';
 import {SOURCES_CATALOG} from '../shared/sources.ts';
-import type {NewsApiResponse, NewsArticle, NewsCategory, NewsSource} from '../shared/types.ts';
+import type {
+  NewsApiResponse,
+  NewsArticle,
+  NewsCategory,
+  NewsSource,
+  SourceHealthEntry,
+} from '../shared/types.ts';
 import {classifyArticleCategory} from './classifier.ts';
-import {isAllowedArticleUrl} from './readabilityService.ts';
+import {
+  allowCustomDomain,
+  isAllowedArticleUrl,
+  isPrivateOrBlockedHost,
+} from './readabilityService.ts';
 
 interface RawRssItem {
   title?: string;
@@ -622,17 +632,39 @@ export async function getAggregatedNews(options: {
 
   const dedupMap = new Map<string, NewsArticle>();
   const failedSet = new Set<string>();
+  const perSourceFeedStats = new Map<string, {articles: number; failed: number; total: number}>();
 
   results.forEach((result, idx) => {
+    const src = feedTasks[idx].source;
+    const stats = perSourceFeedStats.get(src.id) || {articles: 0, failed: 0, total: 0};
+    stats.total += 1;
     if (result.failed) {
-      failedSet.add(feedTasks[idx].source.shortName);
+      failedSet.add(src.shortName);
+      stats.failed += 1;
     }
+    stats.articles += result.articles.length;
+    perSourceFeedStats.set(src.id, stats);
+
     for (const article of result.articles) {
       if (!dedupMap.has(article.link)) {
         dedupMap.set(article.link, article);
       }
     }
   });
+
+  const sourceStatus: Record<string, SourceHealthEntry> = {};
+  for (const source of targetSources) {
+    const stats = perSourceFeedStats.get(source.id);
+    if (!stats || stats.total === 0) {
+      sourceStatus[source.id] = {status: 'empty', articleCount: 0};
+    } else if (stats.articles > 0) {
+      sourceStatus[source.id] = {status: 'ok', articleCount: stats.articles};
+    } else if (stats.failed === stats.total) {
+      sourceStatus[source.id] = {status: 'error', articleCount: 0};
+    } else {
+      sourceStatus[source.id] = {status: 'empty', articleCount: 0};
+    }
+  }
 
   let merged = Array.from(dedupMap.values());
   if (options.category && options.category !== 'SVE') {
@@ -692,7 +724,184 @@ export async function getAggregatedNews(options: {
     fetchedAt: new Date().toISOString(),
     activeSourceCount: targetSources.length,
     failedSources: Array.from(failedSet),
+    sourceStatus,
   };
+}
+
+export interface CustomFeedInput {
+  id: string;
+  name: string;
+  shortName?: string;
+  feedUrl: string;
+  category?: Exclude<NewsCategory, 'SVE'>;
+}
+
+function validateSafePublicHttpUrl(rawUrl: string): URL | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (isPrivateOrBlockedHost(parsed.hostname)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchSafeCustomFeedItems(feedUrl: string, forceRefresh = false): Promise<RawCacheEntry> {
+  const validStart = validateSafePublicHttpUrl(feedUrl);
+  if (!validStart) {
+    return {freshUntil: 0, staleUntil: 0, items: [], failed: true};
+  }
+
+  const now = Date.now();
+  const cached = rawFeedCache.get(validStart.toString());
+  if (!forceRefresh && cached && cached.freshUntil > now) {
+    return cached;
+  }
+
+  try {
+    let currentUrl: URL = validStart;
+    let response: Response | null = null;
+    for (let hop = 0; hop < 4; hop++) {
+      const res = await fetch(currentUrl.toString(), {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(5500),
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+          Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*',
+        },
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        if (!location) break;
+        const nextUrl = validateSafePublicHttpUrl(new URL(location, currentUrl).toString());
+        if (!nextUrl) {
+          throw new Error('Blocked redirect');
+        }
+        currentUrl = nextUrl;
+        continue;
+      }
+      response = res;
+      break;
+    }
+
+    if (!response || !response.ok) {
+      throw new Error('Fetch failed');
+    }
+
+    const xml = await response.text();
+    const parsed = await parser.parseString(xml);
+    const items = parsed.items || [];
+    const entry: RawCacheEntry = {
+      freshUntil: Date.now() + FRESH_TTL_MS,
+      staleUntil: Date.now() + STALE_TTL_MS,
+      items,
+      failed: false,
+    };
+    rawFeedCache.set(validStart.toString(), entry);
+    allowCustomDomain(currentUrl.toString());
+    return entry;
+  } catch {
+    return {freshUntil: 0, staleUntil: 0, items: [], failed: true};
+  }
+}
+
+export async function fetchCustomRssFeeds(
+  inputs: CustomFeedInput[],
+  forceRefresh = false,
+): Promise<{
+  articles: NewsArticle[];
+  sourceStatus: Record<string, SourceHealthEntry>;
+}> {
+  const safeInputs = inputs.slice(0, 20).filter((item) => {
+    return Boolean(item?.id && item?.name && validateSafePublicHttpUrl(item.feedUrl));
+  });
+
+  const articles: NewsArticle[] = [];
+  const sourceStatus: Record<string, SourceHealthEntry> = {};
+
+  await Promise.all(
+    safeInputs.map(async (input) => {
+      const entry = await fetchSafeCustomFeedItems(input.feedUrl, forceRefresh);
+      if (entry.failed) {
+        sourceStatus[input.id] = {status: 'error', articleCount: 0};
+        return;
+      }
+
+      const category: Exclude<NewsCategory, 'SVE'> = input.category || 'VESTI';
+      const shortName =
+        (input.shortName || input.name)
+          .trim()
+          .toUpperCase()
+          .slice(0, 14) || 'RSS';
+      const items = entry.items.slice(0, 20);
+      let count = 0;
+
+      for (const item of items) {
+        const cleanLink = sanitizeHttpUrl(item.link);
+        const cleanTitle = item.title ? stripHtmlTags(item.title) : '';
+        if (!cleanLink || !cleanTitle) continue;
+        const parsedLink = validateSafePublicHttpUrl(cleanLink);
+        if (!parsedLink) continue;
+
+        allowCustomDomain(parsedLink.toString());
+
+        const rawSummary = item.contentSnippet || item.summary || item.content || item.contentEncoded || '';
+        const cleanSummary = stripHtmlTags(rawSummary).slice(0, 260);
+        const publishedTimestamp = parsePublishedTimestamp(item);
+        const imageUrl = extractImageFromItem(item, cleanLink);
+        const rssCategories = Array.isArray(item.categories)
+          ? item.categories
+              .map((cat) => (typeof cat === 'string' ? cat : cat?._ || cat?.$?.term || ''))
+              .map((cat) => stripHtmlTags(cat))
+              .filter(Boolean)
+          : [];
+
+        const classifiedCategory = classifyArticleCategory({
+          sourceId: input.id,
+          feedCategory: category,
+          link: cleanLink,
+          title: cleanTitle,
+          summary: cleanSummary,
+          rssCategories,
+        });
+
+        const id = crypto
+          .createHash('sha1')
+          .update(`${input.id}|${cleanLink}`)
+          .digest('hex')
+          .slice(0, 16);
+
+        articles.push({
+          id,
+          title: cleanTitle,
+          summary: cleanSummary,
+          link: cleanLink,
+          imageUrl,
+          publishedAt: new Date(publishedTimestamp).toISOString(),
+          publishedTimestamp,
+          category: classifiedCategory,
+          sourceId: input.id,
+          sourceName: input.name.trim(),
+          sourceShortName: shortName,
+          popularityScore: 0,
+        });
+        count += 1;
+      }
+
+      sourceStatus[input.id] = {
+        status: count > 0 ? 'ok' : 'empty',
+        articleCount: count,
+      };
+    }),
+  );
+
+  const scored = computePopularityScores(articles).sort(
+    (a, b) => b.publishedTimestamp - a.publishedTimestamp,
+  );
+
+  return {articles: scored, sourceStatus};
 }
 
 export function warmAllFeeds(): void {

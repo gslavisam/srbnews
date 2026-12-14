@@ -30,6 +30,7 @@ export interface NewsSource {
     titlePattern?: string;
   }>;
   description: string;
+  isCustom?: boolean;
 }
 
 export interface NewsArticle {
@@ -64,9 +65,17 @@ export interface ParsedArticleResponse {
   fallbackOnly: boolean;
 }
 
+export type SourceHealthStatus = 'ok' | 'empty' | 'error';
+
+export interface SourceHealthEntry {
+  status: SourceHealthStatus;
+  articleCount: number;
+}
+
 export interface NewsApiResponse {
   articles: NewsArticle[];
   fetchedAt: string;
   activeSourceCount: number;
   failedSources: string[];
+  sourceStatus?: Record<string, SourceHealthEntry>;
 }

@@ -26,7 +26,9 @@ import type {
   NewsApiResponse,
   NewsArticle,
   NewsCategory,
+  NewsSource,
   ParsedArticleResponse,
+  SourceHealthEntry,
 } from './shared/types';
 import {clusterSimilarStories} from './utils/clustering';
 
@@ -87,6 +89,10 @@ export default function App() {
     'novine_srb_reader_font_step',
     1,
   );
+  const [rawCustomSources, setCustomSources] = useLocalStorage<NewsSource[]>(
+    'novine_srb_custom_sources_v1',
+    [],
+  );
   const [cachedStore, setCachedStore] = useLocalStorage<CachedFeedStore>(
     'novine_srb_feed_store_v5',
     {articles: [], fetchedAt: 0},
@@ -98,6 +104,22 @@ export default function App() {
     rawReadFilter === 'unread' || rawReadFilter === 'read' ? rawReadFilter : 'all';
   const clusterSimilar = rawClusterSimilar !== false;
   const readerFontStep = typeof rawReaderFontStep === 'number' ? rawReaderFontStep : 1;
+
+  const customSources = useMemo(
+    () =>
+      Array.isArray(rawCustomSources)
+        ? rawCustomSources.filter(
+            (s): s is NewsSource =>
+              Boolean(s && typeof s === 'object' && typeof s.id === 'string' && Array.isArray(s.feeds) && s.feeds.length > 0),
+          )
+        : [],
+    [rawCustomSources],
+  );
+
+  const allCatalogSources = useMemo(
+    () => [...SOURCES_CATALOG, ...customSources],
+    [customSources],
+  );
 
   const favoriteIds = useMemo(
     () => (Array.isArray(rawFavoriteIds) ? rawFavoriteIds.filter((id) => typeof id === 'string') : DEFAULT_FAVORITE_SOURCE_IDS),
@@ -130,23 +152,31 @@ export default function App() {
   );
 
   const [allArticles, setAllArticles] = useState<NewsArticle[]>(initialCachedArticles);
+  const [sourceStatus, setSourceStatus] = useState<Record<string, SourceHealthEntry>>({});
   const [loading, setLoading] = useState<boolean>(initialCachedArticles.length === 0);
   const [loadingSourceId, setLoadingSourceId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [pullDistance, setPullDistance] = useState<number>(0);
   const [pullRefreshing, setPullRefreshing] = useState<boolean>(false);
+  const [categorySwipeX, setCategorySwipeX] = useState<number>(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeReaderArticle, setActiveReaderArticle] = useState<NewsArticle | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const feedContainerRef = useRef<HTMLDivElement | null>(null);
+  const categoryTabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
   const pullDistanceRef = useRef<number>(0);
+  const categorySwipeXRef = useRef<number>(0);
   const refreshingRef = useRef<boolean>(false);
   const activeReaderRef = useRef<NewsArticle | null>(null);
+  const settingsOpenRef = useRef<boolean>(false);
+  const categoryRef = useRef<NewsCategory>(category);
   const attemptedSourceFetchRef = useRef<Set<string>>(new Set());
 
   refreshingRef.current = refreshing;
   activeReaderRef.current = activeReaderArticle;
+  settingsOpenRef.current = settingsOpen;
+  categoryRef.current = category;
 
   useEffect(() => {
     try {
@@ -167,13 +197,47 @@ export default function App() {
   const sortMode = activeTab === 'najcitanije' ? 'popular' : 'latest';
 
   const sourceById = useMemo(
-    () => new Map(SOURCES_CATALOG.map((s) => [s.id, s])),
-    [],
+    () => new Map(allCatalogSources.map((s) => [s.id, s])),
+    [allCatalogSources],
   );
 
   const savedMap = useMemo(
     () => new Map(savedEntries.map((entry) => [entry.article.id, entry])),
     [savedEntries],
+  );
+
+  const fetchCustomSources = useCallback(
+    async (sourcesToFetch: NewsSource[], forceRefresh = false) => {
+      if (sourcesToFetch.length === 0) return {articles: [] as NewsArticle[], status: {} as Record<string, SourceHealthEntry>};
+      try {
+        const res = await fetch('/api/custom-feeds', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            refresh: forceRefresh,
+            sources: sourcesToFetch.map((s) => ({
+              id: s.id,
+              name: s.name,
+              shortName: s.shortName,
+              feedUrl: s.feeds[0]?.url || '',
+              category: s.feeds[0]?.category || 'VESTI',
+            })),
+          }),
+        });
+        if (!res.ok) return {articles: [] as NewsArticle[], status: {} as Record<string, SourceHealthEntry>};
+        const data = (await res.json()) as {
+          articles?: NewsArticle[];
+          sourceStatus?: Record<string, SourceHealthEntry>;
+        };
+        return {
+          articles: Array.isArray(data.articles) ? data.articles : [],
+          status: data.sourceStatus || {},
+        };
+      } catch {
+        return {articles: [] as NewsArticle[], status: {} as Record<string, SourceHealthEntry>};
+      }
+    },
+    [],
   );
 
   const fetchNews = useCallback(
@@ -193,22 +257,41 @@ export default function App() {
           params.set('refresh', '1');
         }
 
-        const res = await fetch(`/api/news?${params.toString()}`);
-        if (!res.ok) {
+        const [newsRes, customData] = await Promise.all([
+          fetch(`/api/news?${params.toString()}`),
+          fetchCustomSources(customSources, isManualRefresh),
+        ]);
+
+        if (!newsRes.ok) {
           throw new Error('Greška pri učitavanju vesti');
         }
-        const contentType = res.headers.get('content-type') || '';
+        const contentType = newsRes.headers.get('content-type') || '';
         if (!contentType.includes('application/json')) {
           throw new Error('Neispravan odgovor servera');
         }
-        const data = (await res.json()) as NewsApiResponse;
+        const data = (await newsRes.json()) as NewsApiResponse;
         if (!Array.isArray(data.articles)) {
           throw new Error('Neispravan format vesti');
         }
-        if (data.articles.length > 0) {
-          setAllArticles(data.articles);
+
+        const mergedStatus: Record<string, SourceHealthEntry> = {
+          ...(data.sourceStatus || {}),
+          ...customData.status,
+        };
+        setSourceStatus(mergedStatus);
+
+        const seenIds = new Set<string>();
+        const combined: NewsArticle[] = [];
+        for (const item of [...customData.articles, ...data.articles]) {
+          if (seenIds.has(item.id)) continue;
+          seenIds.add(item.id);
+          combined.push(item);
+        }
+
+        if (combined.length > 0) {
+          setAllArticles(combined);
           setCachedStore({
-            articles: data.articles,
+            articles: combined,
             fetchedAt: Date.now(),
           });
         } else if (allArticles.length === 0) {
@@ -224,7 +307,7 @@ export default function App() {
         setPullRefreshing(false);
       }
     },
-    [allArticles.length, setCachedStore],
+    [allArticles.length, customSources, fetchCustomSources, setCachedStore],
   );
 
   const fetchNewsRef = useRef(fetchNews);
@@ -234,6 +317,9 @@ export default function App() {
     const isStale = Date.now() - cachedStore.fetchedAt > CLIENT_STALE_MS;
     if (allArticles.length === 0 || isStale) {
       void fetchNews(false);
+    } else if (customSources.length > 0) {
+      // Ensure custom domains are registered server-side even if cached feed is fresh
+      void fetchCustomSources(customSources, false);
     }
     // Run once on initial mount (SWR background refresh if stale)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -244,68 +330,157 @@ export default function App() {
   }, [activeTab, category, feedScope, readFilter, selectedSourceId, searchQuery]);
 
   useEffect(() => {
+    const activeTabBtn = categoryTabRefs.current[category];
+    if (activeTabBtn && typeof activeTabBtn.scrollIntoView === 'function') {
+      activeTabBtn.scrollIntoView({behavior: 'smooth', inline: 'center', block: 'nearest'});
+    }
+  }, [category]);
+
+  useEffect(() => {
     const el = feedContainerRef.current;
     if (!isFeedTab || !el) {
       pullDistanceRef.current = 0;
+      categorySwipeXRef.current = 0;
       setPullDistance(0);
+      setCategorySwipeX(0);
       return;
     }
 
-    let touchStart: {x: number; y: number; pulling: boolean} | null = null;
+    let touchStart: {
+      x: number;
+      y: number;
+      time: number;
+      startedAtTop: boolean;
+      mode: 'undecided' | 'pull' | 'swipe-x' | 'scroll';
+    } | null = null;
 
     const onTouchStart = (e: TouchEvent) => {
       if (
-        refreshingRef.current ||
         activeReaderRef.current ||
-        e.touches.length !== 1 ||
-        window.scrollY > 2
+        settingsOpenRef.current ||
+        e.touches.length !== 1
       ) {
         touchStart = null;
         return;
       }
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-no-swipe="true"]')) {
+        touchStart = null;
+        return;
+      }
       const t = e.touches[0];
-      touchStart = {x: t.clientX, y: t.clientY, pulling: false};
+      touchStart = {
+        x: t.clientX,
+        y: t.clientY,
+        time: Date.now(),
+        startedAtTop: window.scrollY <= 2,
+        mode: 'undecided',
+      };
       pullDistanceRef.current = 0;
+      categorySwipeXRef.current = 0;
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      if (!touchStart || refreshingRef.current || activeReaderRef.current || e.touches.length !== 1) {
+      if (
+        !touchStart ||
+        activeReaderRef.current ||
+        settingsOpenRef.current ||
+        e.touches.length !== 1
+      ) {
         return;
       }
       const t = e.touches[0];
       const dx = t.clientX - touchStart.x;
       const dy = t.clientY - touchStart.y;
 
-      if (!touchStart.pulling) {
-        if (window.scrollY > 2 || dy < -6 || Math.abs(dx) > Math.abs(dy)) {
-          touchStart = null;
+      if (touchStart.mode === 'undecided') {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
           return;
         }
-        if (dy > 10 && dy > Math.abs(dx) * 1.3 && window.scrollY <= 2) {
-          touchStart.pulling = true;
+        if (Math.abs(dx) > Math.abs(dy) * 1.25 && Math.abs(dx) > 14) {
+          touchStart.mode = 'swipe-x';
+        } else if (
+          touchStart.startedAtTop &&
+          !refreshingRef.current &&
+          window.scrollY <= 2 &&
+          dy > 10 &&
+          dy > Math.abs(dx) * 1.3
+        ) {
+          touchStart.mode = 'pull';
         } else {
+          touchStart.mode = 'scroll';
           return;
         }
       }
 
-      if (e.cancelable) {
-        e.preventDefault();
+      if (touchStart.mode === 'scroll') return;
+
+      if (touchStart.mode === 'pull') {
+        if (e.cancelable) {
+          e.preventDefault();
+        }
+        const dampened = Math.max(0, Math.min(84, (dy - 10) * 0.55));
+        pullDistanceRef.current = dampened;
+        setPullDistance(dampened);
+        return;
       }
-      const dampened = Math.max(0, Math.min(84, (dy - 10) * 0.55));
-      pullDistanceRef.current = dampened;
-      setPullDistance(dampened);
+
+      if (touchStart.mode === 'swipe-x') {
+        if (e.cancelable) {
+          e.preventDefault();
+        }
+        const curIdx = NEWS_CATEGORIES.findIndex((c) => c.id === categoryRef.current);
+        const atStartEdge = dx > 0 && curIdx <= 0;
+        const atEndEdge = dx < 0 && curIdx >= NEWS_CATEGORIES.length - 1;
+        const factor = atStartEdge || atEndEdge ? 0.12 : 0.28;
+        const clamped = Math.max(-48, Math.min(48, dx * factor));
+        categorySwipeXRef.current = clamped;
+        setCategorySwipeX(clamped);
+      }
     };
 
-    const onTouchEnd = () => {
+    const onTouchEnd = (e: TouchEvent) => {
       if (!touchStart) return;
-      const shouldRefresh = touchStart.pulling && pullDistanceRef.current >= PULL_REFRESH_THRESHOLD;
+      const endedMode = touchStart.mode;
+      const startX = touchStart.x;
+      const startTime = touchStart.time;
       touchStart = null;
-      pullDistanceRef.current = 0;
-      setPullDistance(0);
 
-      if (shouldRefresh && !refreshingRef.current) {
-        setPullRefreshing(true);
-        void fetchNewsRef.current(true);
+      if (endedMode === 'pull') {
+        const shouldRefresh = pullDistanceRef.current >= PULL_REFRESH_THRESHOLD;
+        pullDistanceRef.current = 0;
+        setPullDistance(0);
+        if (shouldRefresh && !refreshingRef.current) {
+          setPullRefreshing(true);
+          void fetchNewsRef.current(true);
+        }
+        return;
+      }
+
+      if (endedMode === 'swipe-x') {
+        const endTouch = e.changedTouches?.[0];
+        const rawDx = endTouch ? endTouch.clientX - startX : categorySwipeXRef.current / 0.28;
+        const elapsed = Math.max(1, Date.now() - startTime);
+        const velocity = Math.abs(rawDx) / elapsed;
+        categorySwipeXRef.current = 0;
+        setCategorySwipeX(0);
+
+        const triggered = Math.abs(rawDx) >= 54 || (Math.abs(rawDx) >= 28 && velocity >= 0.35);
+        if (!triggered) return;
+
+        const curIdx = NEWS_CATEGORIES.findIndex((c) => c.id === categoryRef.current);
+        if (curIdx === -1) return;
+        const nextIdx =
+          rawDx < 0
+            ? Math.min(NEWS_CATEGORIES.length - 1, curIdx + 1)
+            : Math.max(0, curIdx - 1);
+
+        if (nextIdx !== curIdx) {
+          setCategory(NEWS_CATEGORIES[nextIdx].id);
+          if (window.scrollY > 180) {
+            window.scrollTo({top: 0, behavior: 'smooth'});
+          }
+        }
       }
     };
 
@@ -414,6 +589,107 @@ export default function App() {
     window.scrollTo({top: 0, behavior: 'smooth'});
   };
 
+  const handleAddCustomSource = useCallback(
+    async (input: {
+      name: string;
+      feedUrl: string;
+      category: Exclude<NewsCategory, 'SVE'>;
+    }): Promise<{ok: boolean; message: string}> => {
+      const cleanName = input.name.trim();
+      const cleanUrl = input.feedUrl.trim();
+      if (!cleanName || !cleanUrl) {
+        return {ok: false, message: 'Unesi naziv portala i RSS adresu.'};
+      }
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(cleanUrl);
+        if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+          return {ok: false, message: 'RSS adresa mora počinjati sa http:// ili https://.'};
+        }
+      } catch {
+        return {ok: false, message: 'Uneta RSS adresa nije ispravna.'};
+      }
+
+      const duplicate = allCatalogSources.some((s) =>
+        s.feeds.some((f) => f.url.toLowerCase() === parsedUrl.toString().toLowerCase()),
+      );
+      if (duplicate) {
+        return {ok: false, message: 'Ovaj RSS izvor već postoji u katalogu.'};
+      }
+
+      const newId = `custom-${Date.now().toString(36)}`;
+      const shortName = cleanName.toUpperCase().slice(0, 12);
+      const newSource: NewsSource = {
+        id: newId,
+        name: cleanName,
+        shortName,
+        group: 'Dnevne / Portali',
+        websiteUrl: parsedUrl.origin,
+        allowedDomains: [parsedUrl.hostname.toLowerCase()],
+        accentColor: '#FF7A00',
+        feeds: [{url: parsedUrl.toString(), category: input.category}],
+        description: `Prilagođeni RSS izvor (${parsedUrl.hostname})`,
+        isCustom: true,
+      };
+
+      const {articles: customArticles, status} = await fetchCustomSources([newSource], true);
+      const st = status[newId];
+      if (!st || st.status === 'error') {
+        return {
+          ok: false,
+          message: 'RSS link nije dostupan ili nije validan RSS/Atom format.',
+        };
+      }
+
+      setCustomSources((prev) => [
+        ...(Array.isArray(prev) ? prev : []),
+        newSource,
+      ]);
+      setFavoriteIds((prev) =>
+        prev.includes(newId) ? prev : [newId, ...prev],
+      );
+      setSourceStatus((prev) => ({...prev, ...status}));
+
+      if (customArticles.length > 0) {
+        setAllArticles((prev) => {
+          const seen = new Set(prev.map((a) => a.id));
+          const additions = customArticles.filter((a) => !seen.has(a.id));
+          if (additions.length === 0) return prev;
+          const next = [...additions, ...prev];
+          setCachedStore({articles: next, fetchedAt: Date.now()});
+          return next;
+        });
+      }
+
+      return {
+        ok: true,
+        message:
+          customArticles.length > 0
+            ? `Dodat izvor „${cleanName}“ (${customArticles.length} vesti) u Odabrane.`
+            : `Dodat izvor „${cleanName}“ u Odabrane (trenutno bez novih objava).`,
+      };
+    },
+    [allCatalogSources, fetchCustomSources, setCachedStore, setCustomSources, setFavoriteIds],
+  );
+
+  const handleRemoveCustomSource = useCallback(
+    (sourceId: string) => {
+      setCustomSources((prev) =>
+        (Array.isArray(prev) ? prev : []).filter((s) => s.id !== sourceId),
+      );
+      setFavoriteIds((prev) => prev.filter((id) => id !== sourceId));
+      setAllArticles((prev) => {
+        const next = prev.filter((a) => a.sourceId !== sourceId);
+        setCachedStore({articles: next, fetchedAt: Date.now()});
+        return next;
+      });
+      if (selectedSourceId === sourceId) {
+        setSelectedSourceId(null);
+      }
+    },
+    [selectedSourceId, setCachedStore, setCustomSources, setFavoriteIds],
+  );
+
   const dropdownSources = useMemo(() => {
     if (feedScope === 'favorites') {
       return favoriteIds
@@ -432,8 +708,8 @@ export default function App() {
       }
       return list;
     }
-    return SOURCES_CATALOG;
-  }, [favoriteIds, feedScope, savedEntries, sourceById]);
+    return allCatalogSources;
+  }, [allCatalogSources, favoriteIds, feedScope, savedEntries, sourceById]);
 
   const displayedArticles = useMemo(() => {
     let base: NewsArticle[] =
@@ -507,6 +783,29 @@ export default function App() {
     () => clusteredArticles.slice(0, visibleCount),
     [clusteredArticles, visibleCount],
   );
+
+  const navigableArticles = useMemo(() => {
+    const leads = clusteredArticles.map((c) => c.lead);
+    if (
+      activeReaderArticle &&
+      !leads.some((a) => a.id === activeReaderArticle.id)
+    ) {
+      return displayedArticles;
+    }
+    return leads;
+  }, [activeReaderArticle, clusteredArticles, displayedArticles]);
+
+  const activeReaderIndex = useMemo(() => {
+    if (!activeReaderArticle) return -1;
+    return navigableArticles.findIndex((a) => a.id === activeReaderArticle.id);
+  }, [activeReaderArticle, navigableArticles]);
+
+  const prevReaderArticle =
+    activeReaderIndex > 0 ? navigableArticles[activeReaderIndex - 1] : null;
+  const nextReaderArticle =
+    activeReaderIndex >= 0 && activeReaderIndex < navigableArticles.length - 1
+      ? navigableArticles[activeReaderIndex + 1]
+      : null;
 
   useEffect(() => {
     const sentinel = loadMoreSentinelRef.current;
@@ -654,7 +953,10 @@ export default function App() {
             )}
 
             {/* Category Tab Strip */}
-            <div className="border-b border-white/[0.08] -mx-4 px-4 sm:mx-0 sm:px-0">
+            <div
+              data-no-swipe="true"
+              className="border-b border-white/[0.08] -mx-4 px-4 sm:mx-0 sm:px-0"
+            >
               <div
                 className="flex items-center gap-5 overflow-x-auto no-scrollbar"
                 role="tablist"
@@ -665,6 +967,9 @@ export default function App() {
                   return (
                     <button
                       key={cat.id}
+                      ref={(node) => {
+                        categoryTabRefs.current[cat.id] = node;
+                      }}
                       type="button"
                       role="tab"
                       aria-selected={active}
@@ -714,7 +1019,7 @@ export default function App() {
                           : 'text-neutral-400 hover:text-white'
                       }`}
                     >
-                      Svi portali ({SOURCES_CATALOG.length})
+                      Svi portali ({allCatalogSources.length})
                     </button>
                     <button
                       type="button"
@@ -841,6 +1146,17 @@ export default function App() {
             </div>
 
             {/* Feed Content */}
+            {Math.abs(categorySwipeX) > 10 && (() => {
+              const curIdx = NEWS_CATEGORIES.findIndex((c) => c.id === category);
+              const targetIdx = categorySwipeX < 0 ? curIdx + 1 : curIdx - 1;
+              const targetCat = NEWS_CATEGORIES[targetIdx];
+              if (!targetCat) return null;
+              return (
+                <div className="fixed bottom-20 lg:bottom-8 left-1/2 -translate-x-1/2 z-30 pointer-events-none rounded-xl bg-[#161616]/95 border border-[#FF7A00]/60 px-4 py-1.5 text-xs font-semibold tracking-wide text-[#FF7A00] shadow-xl">
+                  {categorySwipeX < 0 ? `${convertSerbianScript(targetCat.label, scriptMode)} →` : `← ${convertSerbianScript(targetCat.label, scriptMode)}`}
+                </div>
+              );
+            })()}
             {loading || (selectedSourceId !== null && loadingSourceId === selectedSourceId) ? (
               <div className="space-y-5" aria-busy="true">
                 <div className="h-64 sm:h-80 rounded-2xl bg-[#161616] animate-pulse" />
@@ -905,7 +1221,19 @@ export default function App() {
                 </div>
               </div>
             ) : (
-              <div className="space-y-5">
+              <div
+                className={`space-y-5 ${
+                  categorySwipeX !== 0
+                    ? 'transition-none'
+                    : 'transition-transform duration-150 ease-out'
+                }`}
+                style={{
+                  transform:
+                    categorySwipeX !== 0
+                      ? `translate3d(${categorySwipeX}px, 0, 0)`
+                      : undefined,
+                }}
+              >
                 {/* Featured Lead Card */}
                 <NewsCard
                   article={visibleClusters[0].lead}
@@ -958,6 +1286,7 @@ export default function App() {
 
         {activeTab === 'odabrane' && (
           <FavoritesView
+            sources={allCatalogSources}
             favoriteIds={favoriteIds}
             onReorder={setFavoriteIds}
             onToggleFavorite={handleToggleFavorite}
@@ -969,6 +1298,8 @@ export default function App() {
 
         {activeTab === 'lista' && (
           <CatalogView
+            sources={allCatalogSources}
+            sourceStatus={sourceStatus}
             favoriteIds={favoriteIds}
             onToggleFavorite={handleToggleFavorite}
             onSelectSource={handleSelectSourceFromDirectory}
@@ -980,6 +1311,8 @@ export default function App() {
               }
               return additions.length;
             }}
+            onAddCustomSource={handleAddCustomSource}
+            onRemoveCustomSource={handleRemoveCustomSource}
           />
         )}
       </main>
@@ -1026,6 +1359,9 @@ export default function App() {
         scriptMode={scriptMode}
         fontStep={readerFontStep}
         onChangeFontStep={setReaderFontStep}
+        prevArticle={prevReaderArticle}
+        nextArticle={nextReaderArticle}
+        onNavigate={handleOpenArticle}
       />
 
       <SettingsModal
