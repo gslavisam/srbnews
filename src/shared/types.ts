@@ -80,7 +80,7 @@ export interface NewsApiResponse {
   sourceStatus?: Record<string, SourceHealthEntry>;
 }
 
-export type AiProviderId = 'anthropic' | 'gemini' | 'groq' | 'openrouter';
+export type AiProviderId = 'anthropic' | 'nvidia' | 'gemini' | 'groq' | 'openrouter';
 export type AiProviderSelection = 'auto' | AiProviderId;
 export type AiAnalysisMode = 'category' | 'briefing';
 

@@ -16,6 +16,7 @@ import type {
 
 const DEFAULT_PROVIDER_ORDER: AiProviderId[] = [
   'anthropic',
+  'nvidia',
   'gemini',
   'groq',
   'openrouter',
@@ -55,6 +56,8 @@ function getProviderApiKey(provider: AiProviderId): string | undefined {
   switch (provider) {
     case 'anthropic':
       return process.env.ANTHROPIC_API_KEY?.trim() || undefined;
+    case 'nvidia':
+      return process.env.NVIDIA_API_KEY?.trim() || undefined;
     case 'gemini':
       return process.env.GEMINI_API_KEY?.trim() || undefined;
     case 'groq':
@@ -68,6 +71,8 @@ function getProviderDefaultModel(provider: AiProviderId): string {
   switch (provider) {
     case 'anthropic':
       return process.env.ANTHROPIC_MODEL?.trim() || 'claude-haiku-4-5';
+    case 'nvidia':
+      return process.env.NVIDIA_MODEL?.trim() || 'meta/llama-3.3-70b-instruct';
     case 'gemini':
       return process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen';
     case 'groq':
@@ -81,6 +86,8 @@ function getProviderLabel(provider: AiProviderId): string {
   switch (provider) {
     case 'anthropic':
       return 'Anthropic Claude';
+    case 'nvidia':
+      return 'NVIDIA NIM';
     case 'gemini':
       return 'Google Gemini';
     case 'groq':
@@ -91,7 +98,10 @@ function getProviderLabel(provider: AiProviderId): string {
 }
 
 function getPreferredProviderOrder(): AiProviderId[] {
-  const envPref = process.env.AI_PROVIDER?.trim().toLowerCase() as AiProviderSelection | undefined;
+  const rawPref = (process.env.ACTIVE_AI_PROVIDER || process.env.AI_PROVIDER || '')
+    .trim()
+    .toLowerCase();
+  const envPref = rawPref as AiProviderSelection;
   if (envPref && envPref !== 'auto' && DEFAULT_PROVIDER_ORDER.includes(envPref)) {
     return [envPref, ...DEFAULT_PROVIDER_ORDER.filter((p) => p !== envPref)];
   }
@@ -107,9 +117,12 @@ export function getAiProvidersStatus(): AiProvidersResponse {
     configured: Boolean(getProviderApiKey(id)),
   }));
 
-  const envPref = process.env.AI_PROVIDER?.trim().toLowerCase();
+  const envPref = (process.env.ACTIVE_AI_PROVIDER || process.env.AI_PROVIDER || '')
+    .trim()
+    .toLowerCase();
   const defaultProvider: AiProviderSelection =
     envPref === 'anthropic' ||
+    envPref === 'nvidia' ||
     envPref === 'gemini' ||
     envPref === 'groq' ||
     envPref === 'openrouter'
@@ -550,6 +563,14 @@ async function runSingleProvider(params: {
   switch (provider) {
     case 'anthropic':
       return callAnthropic(apiKey, model, systemPrompt, userPrompt);
+    case 'nvidia':
+      return callOpenAICompatible(
+        'https://integrate.api.nvidia.com/v1/chat/completions',
+        apiKey,
+        model,
+        systemPrompt,
+        userPrompt,
+      );
     case 'gemini':
       return callGemini(apiKey, model, mode, systemPrompt, userPrompt);
     case 'groq':

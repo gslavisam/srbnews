@@ -31,6 +31,7 @@ interface AnalysisModalProps {
 
 const PROVIDER_SHORT_LABEL: Record<string, string> = {
   anthropic: 'Anthropic Claude',
+  nvidia: 'NVIDIA NIM',
   gemini: 'Google Gemini',
   groq: 'Groq',
   openrouter: 'OpenRouter',
