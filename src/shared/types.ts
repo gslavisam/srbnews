@@ -79,3 +79,66 @@ export interface NewsApiResponse {
   failedSources: string[];
   sourceStatus?: Record<string, SourceHealthEntry>;
 }
+
+export type AiProviderId = 'anthropic' | 'gemini' | 'groq' | 'openrouter';
+export type AiProviderSelection = 'auto' | AiProviderId;
+export type AiAnalysisMode = 'category' | 'briefing';
+
+export interface AiProviderStatus {
+  id: AiProviderId;
+  label: string;
+  model: string;
+  configured: boolean;
+}
+
+export interface AiProvidersResponse {
+  defaultProvider: AiProviderSelection;
+  providers: AiProviderStatus[];
+}
+
+export interface AiArticleInput {
+  id: string;
+  title: string;
+  summary: string;
+  category: Exclude<NewsCategory, 'SVE'>;
+  sourceShortName: string;
+  sourceName: string;
+}
+
+export interface AiTopicItem {
+  title: string;
+  overview: string;
+  articleIds: string[];
+}
+
+export interface AiBriefingSection {
+  category: Exclude<NewsCategory, 'SVE'>;
+  headlineTopic: string;
+  overview: string;
+  articleIds: string[];
+}
+
+export interface AiCategoryAnalysisData {
+  mode: 'category';
+  summaryLead: string;
+  topics: AiTopicItem[];
+  conclusion: string;
+}
+
+export interface AiBriefingAnalysisData {
+  mode: 'briefing';
+  summaryLead: string;
+  sections: AiBriefingSection[];
+  conclusion: string;
+}
+
+export type AiAnalysisData = AiCategoryAnalysisData | AiBriefingAnalysisData;
+
+export interface AiAnalyzeResponse {
+  provider: AiProviderId;
+  model: string;
+  cached: boolean;
+  generatedAt: string;
+  analyzedCount: number;
+  data: AiAnalysisData;
+}

@@ -7,10 +7,12 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Sparkles,
   Star,
   X,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {AnalysisModal} from './components/AnalysisModal';
 import {CatalogView} from './components/CatalogView';
 import {FavoritesView} from './components/FavoritesView';
 import {NewsCard} from './components/NewsCard';
@@ -59,6 +61,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [analysisOpen, setAnalysisOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState<number>(INITIAL_VISIBLE_COUNT);
 
   const [rawFavoriteIds, setFavoriteIds] = useLocalStorage<string[]>(
@@ -172,12 +175,14 @@ export default function App() {
   const refreshingRef = useRef<boolean>(false);
   const activeReaderRef = useRef<NewsArticle | null>(null);
   const settingsOpenRef = useRef<boolean>(false);
+  const analysisOpenRef = useRef<boolean>(false);
   const categoryRef = useRef<NewsCategory>(category);
   const attemptedSourceFetchRef = useRef<Set<string>>(new Set());
 
   refreshingRef.current = refreshing;
   activeReaderRef.current = activeReaderArticle;
   settingsOpenRef.current = settingsOpen;
+  analysisOpenRef.current = analysisOpen;
   categoryRef.current = category;
 
   useEffect(() => {
@@ -379,6 +384,7 @@ export default function App() {
       if (
         activeReaderRef.current ||
         settingsOpenRef.current ||
+        analysisOpenRef.current ||
         e.touches.length !== 1
       ) {
         touchStart = null;
@@ -407,6 +413,7 @@ export default function App() {
         !touchStart ||
         activeReaderRef.current ||
         settingsOpenRef.current ||
+        analysisOpenRef.current ||
         e.touches.length !== 1
       ) {
         return;
@@ -799,6 +806,63 @@ export default function App() {
     sortMode,
   ]);
 
+  const briefingArticles = useMemo(() => {
+    let base: NewsArticle[] =
+      feedScope === 'saved' ? savedEntries.map((e) => e.article) : allArticles;
+
+    if (selectedSourceId) {
+      base = base.filter((a) => a.sourceId === selectedSourceId);
+    } else if (feedScope === 'favorites' && favoriteIds.length > 0) {
+      const favSet = new Set(favoriteIds);
+      base = base.filter((a) => favSet.has(a.sourceId));
+    }
+
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      base = base.filter(
+        (a) =>
+          a.title.toLowerCase().includes(q) ||
+          a.summary.toLowerCase().includes(q) ||
+          a.sourceName.toLowerCase().includes(q) ||
+          a.sourceShortName.toLowerCase().includes(q),
+      );
+    }
+
+    if (readFilter === 'unread') {
+      base = base.filter((a) => !readIdSet.has(a.id));
+    } else if (readFilter === 'read') {
+      base = base.filter((a) => readIdSet.has(a.id));
+    }
+
+    const sorted = [...base];
+    if (sortMode === 'popular') {
+      sorted.sort((a, b) => b.popularityScore - a.popularityScore);
+    } else {
+      sorted.sort((a, b) => b.publishedTimestamp - a.publishedTimestamp);
+    }
+
+    return sorted;
+  }, [
+    allArticles,
+    favoriteIds,
+    feedScope,
+    readFilter,
+    readIdSet,
+    savedEntries,
+    searchQuery,
+    selectedSourceId,
+    sortMode,
+  ]);
+
+  const analysisScopeLabel = useMemo(() => {
+    if (selectedSourceId) {
+      return sourceById.get(selectedSourceId)?.name || 'Izabrani portal';
+    }
+    if (feedScope === 'favorites') return 'Odabrani portali';
+    if (feedScope === 'saved') return 'Sačuvane vesti';
+    return 'Svi portali';
+  }, [feedScope, selectedSourceId, sourceById]);
+
   const shouldCluster =
     clusterSimilar &&
     isFeedTab &&
@@ -1086,6 +1150,17 @@ export default function App() {
                             : 'Svi izvori'
                       }
                     />
+
+                    <button
+                      type="button"
+                      onClick={() => setAnalysisOpen(true)}
+                      disabled={briefingArticles.length === 0}
+                      aria-label="AI pregled tema po kategorijama"
+                      className="min-h-[44px] px-3 inline-flex items-center gap-1.5 rounded-xl bg-[#161616] border border-white/[0.08] text-xs sm:text-sm font-medium text-neutral-200 hover:text-white hover:border-[#FF7A00]/60 disabled:opacity-45 disabled:pointer-events-none transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Sparkles className="w-4 h-4 text-[#FF7A00] shrink-0" />
+                      <span>{convertSerbianScript('AI Pregled', scriptMode)}</span>
+                    </button>
 
                     <button
                       type="button"
@@ -1387,6 +1462,7 @@ export default function App() {
         showFloatingPicker &&
         !activeReaderArticle &&
         !settingsOpen &&
+        !analysisOpen &&
         dropdownSources.length > 0 && (
           <SourcePicker
             floating
@@ -1402,6 +1478,17 @@ export default function App() {
             }
           />
         )}
+
+      <AnalysisModal
+        open={analysisOpen}
+        onClose={() => setAnalysisOpen(false)}
+        category={category}
+        scopeLabel={analysisScopeLabel}
+        displayedArticles={displayedArticles}
+        briefingArticles={briefingArticles}
+        scriptMode={scriptMode}
+        onOpenArticle={handleOpenArticle}
+      />
 
       <ReaderModal
         article={activeReaderArticle}

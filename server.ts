@@ -3,7 +3,17 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import {SOURCES_CATALOG} from './src/shared/sources.ts';
-import type {NewsCategory} from './src/shared/types.ts';
+import type {
+  AiAnalysisMode,
+  AiArticleInput,
+  AiProviderSelection,
+  NewsCategory,
+} from './src/shared/types.ts';
+import {
+  AiServiceError,
+  analyzeNewsWithAi,
+  getAiProvidersStatus,
+} from './src/server/aiService.ts';
 import {extractReadableArticle, isAllowedArticleUrl} from './src/server/readabilityService.ts';
 import {
   type CustomFeedInput,
@@ -18,7 +28,7 @@ const isProduction = process.env.NODE_ENV === 'production';
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({limit: '64kb'}));
+  app.use(express.json({limit: '256kb'}));
 
   app.get('/api/health', (_req, res) => {
     res.json({ok: true});
@@ -97,6 +107,43 @@ async function startServer() {
     } catch (error) {
       console.error('Error in /api/custom-feeds:', error);
       res.status(500).json({error: 'Nije uspelo učitavanje prilagođenih RSS izvora.'});
+    }
+  });
+
+  app.get('/api/ai-providers', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(getAiProvidersStatus());
+  });
+
+  app.post('/api/ai-analyze', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        mode?: AiAnalysisMode;
+        category?: NewsCategory;
+        scopeLabel?: string;
+        provider?: AiProviderSelection;
+        articles?: AiArticleInput[];
+        forceRefresh?: boolean;
+      };
+
+      const result = await analyzeNewsWithAi({
+        mode: body.mode === 'briefing' ? 'briefing' : 'category',
+        category: body.category || 'SVE',
+        scopeLabel: typeof body.scopeLabel === 'string' ? body.scopeLabel : undefined,
+        provider: body.provider || 'auto',
+        articles: Array.isArray(body.articles) ? body.articles : [],
+        forceRefresh: Boolean(body.forceRefresh),
+      });
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(result);
+    } catch (error) {
+      if (error instanceof AiServiceError) {
+        res.status(error.status).json({error: error.message});
+        return;
+      }
+      console.error('Error in /api/ai-analyze:', error);
+      res.status(500).json({error: 'Greška prilikom AI analize vesti.'});
     }
   });
 
