@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {Analytics} from '@vercel/analytics/react';
 import {AnalysisModal} from './components/AnalysisModal';
 import {CatalogView} from './components/CatalogView';
 import {FavoritesView} from './components/FavoritesView';
@@ -1522,6 +1523,7 @@ export default function App() {
       />
 
       <OfflineIndicator />
+      <Analytics />
     </div>
   );
 }
