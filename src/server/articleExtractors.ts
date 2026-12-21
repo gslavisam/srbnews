@@ -527,6 +527,132 @@ const PORTAL_RULES: PortalRule[] = [
     titleSelectors: ['h1.title', 'h1'],
     filterBlock: (b) => !/^Podelite$/i.test(b.text),
   },
+  {
+    id: 'bbc',
+    siteName: 'BBC News na srpskom',
+    matchHost: (h) => hostEqualsOrSub(h, 'bbc.com') || hostEqualsOrSub(h, 'bbc.co.uk'),
+    collectElements: (doc) => {
+      const main = doc.querySelector('main');
+      if (!main) return [];
+      return Array.from(main.querySelectorAll(':scope > div > p, :scope > div > h2, :scope > div > h3, :scope > div > ul, :scope > div > blockquote'));
+    },
+    removeSelectors: ['figure', 'figcaption', 'aside', 'nav', 'script', 'style'],
+    stripLinkOnlyBlocks: true,
+    stripLinkOnlyLi: true,
+    titleSelectors: ['main h1', 'h1'],
+    filterBlock: (b) =>
+      !/^Autor fotografije\b/i.test(b.text) &&
+      !/^BBC na srpskom je od sada\b/i.test(b.text) &&
+      !/^Pratite nas na Fejsbuku\b/i.test(b.text) &&
+      !/^Ako imate predlog teme za nas\b/i.test(b.text) &&
+      !/^Možda će vas zanimati\b/i.test(b.text),
+  },
+  {
+    id: 'dw',
+    siteName: 'Deutsche Welle',
+    matchHost: (h) => hostEqualsOrSub(h, 'dw.com'),
+    contentSelectors: ['.rich-text'],
+    leadSelectors: ['.teaser-text', 'p.teaser-text'],
+    authorSelectors: ['.author-details', '.author-name', '[rel="author"]'],
+    removeSelectors: ['.advertisement', '.ad-container', '.sharing', 'figure', 'script', 'style'],
+    stripLinkOnlyBlocks: true,
+    titleSelectors: ['h1'],
+    filterBlock: (b) => !/^Priredio:|^Pratite nas|^DW\s+na\s+/i.test(b.text),
+  },
+  {
+    id: 'aljazeera',
+    siteName: 'Al Jazeera Balkans',
+    matchHost: (h) => hostEqualsOrSub(h, 'aljazeera.net'),
+    contentSelectors: ['.wysiwyg'],
+    leadSelectors: ['.article__subhead'],
+    authorSelectors: ['.article-author-name', '.author-link'],
+    removeSelectors: ['.more-on', '.article-inline-related', '.ads', 'figure', 'script', 'style'],
+    stripLinkOnlyBlocks: true,
+    titleSelectors: ['h1'],
+    filterBlock: (b) => !/^Izvor:\s*Al Jazeera|^Pratite nas\b/i.test(b.text),
+  },
+  {
+    id: 'insajder',
+    siteName: 'Insajder',
+    matchHost: (h) => hostEqualsOrSub(h, 'insajder.net'),
+    contentSelectors: ['article'],
+    removeSelectors: ['figure', 'figcaption', '.share', '.tags', '.related', 'script', 'style'],
+    stripLinkOnlyBlocks: true,
+    titleSelectors: ['h1'],
+    filterBlock: (b) => !(b.text.length < 70 && /,\s*foto\s*:/i.test(b.text)),
+  },
+  {
+    id: 'novosti',
+    siteName: 'Večernje novosti',
+    matchHost: (h) => hostEqualsOrSub(h, 'novosti.rs'),
+    contentSelectors: ['.single-news-content'],
+    removeSelectors: STANDARD_SINGLE_NEWS_REMOVE,
+    leadSelectors: ['.single-news-short-description'],
+    titleSelectors: ['h1.single-news-title', 'h1'],
+    authorSelectors: ['.single-news-author', '.author-source'],
+    filterBlock: (b) => !/^Pratite nas i putem iOS i android aplikacije/i.test(b.text),
+  },
+  {
+    id: 'mondo',
+    siteName: 'Mondo',
+    matchHost: (h) => hostEqualsOrSub(h, 'mondo.rs'),
+    contentSelectors: ['.article-body'],
+    removeSelectors: ['.article-ad', '.related-news__wrap', '.audioStory', '.embed-video', '.tags', '.article-author', '.article-image', 'script', 'style'],
+    stripLinkOnlyBlocks: true,
+    titleSelectors: ['h1'],
+    filterBlock: (b) => !/^Svet poznatih nadohvat ruke\b|^Pratite nas na\b/i.test(b.text),
+  },
+  {
+    id: 'dnevnik',
+    siteName: 'Dnevnik',
+    matchHost: (h) => hostEqualsOrSub(h, 'dnevnik.rs'),
+    contentSelectors: ['article'],
+    removeSelectors: ['figure', '.tags', '.share', '.related', 'script', 'style'],
+    stripLinkOnlyBlocks: true,
+    titleSelectors: ['h1'],
+  },
+  {
+    id: 'espreso',
+    siteName: 'Espreso',
+    matchHost: (h) => hostEqualsOrSub(h, 'espreso.co.rs'),
+    contentSelectors: ['article'],
+    removeSelectors: ['.related-news', '.article-ad', '.embed-video', '.tags', '.social-share', 'figure', 'script', 'style'],
+    stripLinkOnlyBlocks: true,
+    titleSelectors: ['h1'],
+    filterBlock: (b) => !/^\(Espreso(?:\/|\))/i.test(b.text),
+  },
+  {
+    id: 'novimagazin',
+    siteName: 'Novi magazin',
+    matchHost: (h) => hostEqualsOrSub(h, 'novimagazin.rs'),
+    contentSelectors: ['.tdb_single_content .tdb-block-inner', 'article'],
+    removeSelectors: ['form', '#respond', '.comment-respond', '.comments-area', '.td-post-sharing', '.tdb-post-meta', 'script', 'style'],
+    stripLinkOnlyBlocks: true,
+    titleSelectors: ['h1.tdb-title-text', 'h1'],
+    filterBlock: (b) => !/ak_js_1|document\.getElementById/i.test(b.text),
+  },
+  {
+    id: 'meridiansport',
+    siteName: 'Meridian Sport',
+    matchHost: (h) => hostEqualsOrSub(h, 'meridiansport.rs'),
+    contentSelectors: ['.entry-content', 'article'],
+    removeSelectors: ['.sharedaddy', '.related-posts', '.tags', '.comments-area', 'figure', 'script', 'style'],
+    stripLinkOnlyBlocks: true,
+    titleSelectors: ['h1'],
+  },
+  {
+    id: 'masina',
+    siteName: 'Mašina',
+    matchHost: (h) => hostEqualsOrSub(h, 'masina.rs'),
+    contentSelectors: ['.entry-content'],
+    removeSelectors: ['.sharedaddy', '.related-posts', '.tags', '.donation', 'script', 'style'],
+    stripLinkOnlyBlocks: true,
+    titleSelectors: ['h1'],
+    filterBlock: (b) =>
+      !/^Svaka individualna donacija nam pomaže\b|^Doniraj iz zemlje|^Podrži nezavisno novinarstvo$/i.test(
+        b.text,
+      ),
+  },
 ];
 
 function isLinkOnlyNode(node: Element): boolean {

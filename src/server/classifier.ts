@@ -72,7 +72,7 @@ const URL_PATH_RULES: PathRule[] = [
   },
   {
     pattern:
-      /\/(tehnologija|tehno|tehnopolis|it-svet|nauka-i-tehnologija|digital|softver|hardver|gejming|internet|ai)(?:\/|$)/i,
+      /\/(tehnologija|tehnologije|tehno|tehnopolis|nauka|it-svet|nauka-i-tehnologija|digital|softver|hardver|gejming|internet|ai)(?:\/|$)/i,
     category: 'TEHNOLOGIJA',
   },
   {
@@ -82,12 +82,12 @@ const URL_PATH_RULES: PathRule[] = [
   },
   {
     pattern:
-      /\/(zabava|stars|showbiz|soubiz|jetset|slobodno-vreme|lifestyle|zivot|magazin|ona|horoskop|poznati|estrada|ljubimci)(?:\/|$)/i,
+      /\/(zabava|zanimljivosti|stars|showbiz|soubiz|jetset|slobodno-vreme|lifestyle|zivot|magazin|ona|horoskop|poznati|estrada|ljubimci)(?:\/|$)/i,
     category: 'ZABAVA',
   },
   {
     pattern:
-      /\/(kolumne|kolumna|licni-stav|komentar|komentari|dijalog|misljenja|stav|intervju|intervjui|analize)(?:\/|$)/i,
+      /\/(kolumne|kolumna|pogledi|licni-stav|komentar|komentari|dijalog|misljenja|stav|intervju|intervjui|analize)(?:\/|$)/i,
     category: 'KOLUMNE',
   },
 ];
