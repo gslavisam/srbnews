@@ -259,7 +259,7 @@ export default function App() {
 
       try {
         const params = new URLSearchParams();
-        params.set('limit', '1000');
+        params.set('limit', '2000');
         if (isManualRefresh) {
           params.set('refresh', '1');
         }
@@ -534,14 +534,16 @@ export default function App() {
 
   useEffect(() => {
     if (!selectedSourceId || feedScope === 'saved' || loading) return;
-    const hasForSource = allArticles.some((a) => a.sourceId === selectedSourceId);
-    if (hasForSource || attemptedSourceFetchRef.current.has(selectedSourceId)) return;
+    const loadedForSource = allArticles.filter((a) => a.sourceId === selectedSourceId).length;
+    const expectedCount = sourceStatus[selectedSourceId]?.articleCount ?? 0;
+    const isUnderfilled = loadedForSource === 0 || (expectedCount > 0 && loadedForSource < expectedCount);
+    if (!isUnderfilled || attemptedSourceFetchRef.current.has(selectedSourceId)) return;
 
     attemptedSourceFetchRef.current.add(selectedSourceId);
     let cancelled = false;
-    setLoadingSourceId(selectedSourceId);
+    setLoadingSourceId(loadedForSource === 0 ? selectedSourceId : null);
 
-    fetch(`/api/news?sources=${encodeURIComponent(selectedSourceId)}&limit=50`)
+    fetch(`/api/news?sources=${encodeURIComponent(selectedSourceId)}&limit=60`)
       .then(async (res) => {
         if (!res.ok) return null;
         const ct = res.headers.get('content-type') || '';
@@ -573,7 +575,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [allArticles, feedScope, loading, selectedSourceId, setCachedStore]);
+  }, [allArticles, feedScope, loading, selectedSourceId, setCachedStore, sourceStatus]);
 
   const handleToggleFavorite = (sourceId: string) => {
     setFavoriteIds((prev) =>

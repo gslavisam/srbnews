@@ -419,6 +419,7 @@ const PORTAL_RULES: PortalRule[] = [
     siteName: 'Kurir',
     matchHost: (h) => hostEqualsOrSub(h, 'kurir.rs'),
     contentSelectors: ['.article-body'],
+    leadSelectors: ['.article-lead'],
     removeSelectors: [
       '.audioStory',
       '.article-ad',
@@ -597,6 +598,7 @@ const PORTAL_RULES: PortalRule[] = [
     siteName: 'Mondo',
     matchHost: (h) => hostEqualsOrSub(h, 'mondo.rs'),
     contentSelectors: ['.article-body'],
+    leadSelectors: ['.article-header-lead', '.article-lead'],
     removeSelectors: ['.article-ad', '.related-news__wrap', '.audioStory', '.embed-video', '.tags', '.article-author', '.article-image', 'script', 'style'],
     stripLinkOnlyBlocks: true,
     titleSelectors: ['h1'],

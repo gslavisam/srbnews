@@ -716,8 +716,57 @@ export async function getAggregatedNews(options: {
     merged.sort((a, b) => b.publishedTimestamp - a.publishedTimestamp);
   }
 
-  const limit = Math.min(Math.max(options.limit || 900, 10), 1200);
-  merged = merged.slice(0, limit);
+  const limit = Math.min(Math.max(options.limit || 2000, 10), 2500);
+  if (merged.length > limit) {
+    // Guarantee slower/columnist/weekly sources aren't starved out by high-volume dailies
+    const minPerSource = 24;
+    const pickedIds = new Set<string>();
+    const perSourcePicked = new Map<string, number>();
+    const preserved: NewsArticle[] = [];
+
+    for (const article of merged) {
+      const count = perSourcePicked.get(article.sourceId) || 0;
+      if (count < minPerSource) {
+        preserved.push(article);
+        pickedIds.add(article.id);
+        perSourcePicked.set(article.sourceId, count + 1);
+      }
+    }
+
+    if (preserved.length < limit) {
+      for (const article of merged) {
+        if (pickedIds.has(article.id)) continue;
+        preserved.push(article);
+        if (preserved.length >= limit) break;
+      }
+    }
+
+    merged = preserved;
+    if (options.sort === 'popular') {
+      merged.sort((a, b) => b.popularityScore - a.popularityScore);
+    } else {
+      merged.sort((a, b) => b.publishedTimestamp - a.publishedTimestamp);
+    }
+  }
+
+  // Keep sourceStatus counts aligned with actual deduplicated articles returned
+  const finalCountsBySource = new Map<string, number>();
+  for (const article of merged) {
+    finalCountsBySource.set(
+      article.sourceId,
+      (finalCountsBySource.get(article.sourceId) || 0) + 1,
+    );
+  }
+  for (const source of targetSources) {
+    const finalCount = finalCountsBySource.get(source.id) || 0;
+    const current = sourceStatus[source.id];
+    if (current && current.status === 'ok') {
+      sourceStatus[source.id] = {
+        status: finalCount > 0 ? 'ok' : 'empty',
+        articleCount: finalCount,
+      };
+    }
+  }
 
   return {
     articles: merged,

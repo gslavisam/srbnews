@@ -53,14 +53,14 @@ async function startServer() {
           : 'SVE';
 
       const sort = req.query.sort === 'popular' ? 'popular' : 'latest';
-      const limit = Number(req.query.limit || 400);
+      const limit = Number(req.query.limit || 2000);
       const forceRefresh = req.query.refresh === '1';
 
       const data = await getAggregatedNews({
         sourceIds: sourceIds.length > 0 ? sourceIds : undefined,
         category: rawCategory,
         sort,
-        limit: Number.isFinite(limit) ? limit : 400,
+        limit: Number.isFinite(limit) ? limit : 2000,
         forceRefresh,
       });
 
@@ -86,7 +86,7 @@ async function startServer() {
 
     try {
       const article = await extractReadableArticle(rawUrl);
-      res.setHeader('Cache-Control', 'public, s-maxage=900, max-age=300');
+      res.setHeader('Cache-Control', 'public, s-maxage=300, max-age=60');
       res.json(article);
     } catch (error) {
       console.error('Error in /api/article:', error);

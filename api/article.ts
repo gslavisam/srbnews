@@ -24,7 +24,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     res.statusCode = 200;
     res.setHeader(
       'Cache-Control',
-      'public, s-maxage=900, stale-while-revalidate=1800, max-age=300',
+      'public, s-maxage=300, stale-while-revalidate=600, max-age=60',
     );
     res.end(JSON.stringify(article));
   } catch (error) {

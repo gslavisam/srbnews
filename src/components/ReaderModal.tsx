@@ -153,7 +153,7 @@ export function ReaderModal({
     setLoading(true);
     setParsed(null);
 
-    fetch(`/api/article?url=${encodeURIComponent(article.link)}`)
+    fetch(`/api/article?url=${encodeURIComponent(article.link)}&v=2`)
       .then(async (res) => {
         if (!res.ok) throw new Error('Fetch failed');
         return (await res.json()) as ParsedArticleResponse;
