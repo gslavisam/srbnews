@@ -172,7 +172,30 @@ function extractBlocksFromArticleHtml(
   return blocks.slice(0, 80);
 }
 
-const articleCache = new Map<string, {expiresAt: number; data: ParsedArticleResponse}>();
+const MAX_ARTICLE_CACHE_ENTRIES = 800;
+const articleCache = new Map<string, ParsedArticleResponse>();
+
+function getCachedArticle(key: string): ParsedArticleResponse | undefined {
+  const value = articleCache.get(key);
+  if (!value) return undefined;
+  // Refresh LRU recency order
+  articleCache.delete(key);
+  articleCache.set(key, value);
+  return value;
+}
+
+function setCachedArticle(key: string, data: ParsedArticleResponse): void {
+  if (data.fallbackOnly || data.blocks.length === 0) return;
+  if (articleCache.has(key)) {
+    articleCache.delete(key);
+  }
+  articleCache.set(key, data);
+  while (articleCache.size > MAX_ARTICLE_CACHE_ENTRIES) {
+    const oldestKey = articleCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    articleCache.delete(oldestKey);
+  }
+}
 
 export async function extractReadableArticle(rawUrl: string): Promise<ParsedArticleResponse> {
   const validUrl = isAllowedArticleUrl(rawUrl);
@@ -193,9 +216,9 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
     }
   }
 
-  const cached = articleCache.get(readableUrl.toString());
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.data;
+  const cached = getCachedArticle(readableUrl.toString());
+  if (cached) {
+    return cached;
   }
   if (readableUrl.hostname === 'news.google.com') {
     return {
@@ -287,10 +310,7 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
 
     const portalResult = extractPortalArticle(doc, currentUrl, leadImage);
     if (portalResult) {
-      articleCache.set(readableUrl.toString(), {
-        expiresAt: Date.now() + 15 * 60 * 1000,
-        data: portalResult,
-      });
+      setCachedArticle(readableUrl.toString(), portalResult);
       return portalResult;
     }
 
@@ -346,10 +366,7 @@ export async function extractReadableArticle(rawUrl: string): Promise<ParsedArti
     };
   }
 
-  articleCache.set(readableUrl.toString(), {
-    expiresAt: Date.now() + 15 * 60 * 1000,
-    data: result,
-  });
+  setCachedArticle(readableUrl.toString(), result);
 
   return result;
 }

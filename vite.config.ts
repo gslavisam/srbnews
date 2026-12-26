@@ -74,8 +74,8 @@ export default defineConfig(() => {
                 cacheName: 'novine-article-cache',
                 networkTimeoutSeconds: 9,
                 expiration: {
-                  maxEntries: 50,
-                  maxAgeSeconds: 60 * 60 * 24 * 3,
+                  maxEntries: 250,
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
                 },
                 cacheableResponse: {
                   statuses: [0, 200],

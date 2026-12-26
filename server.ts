@@ -86,7 +86,12 @@ async function startServer() {
 
     try {
       const article = await extractReadableArticle(rawUrl);
-      res.setHeader('Cache-Control', 'public, s-maxage=300, max-age=60');
+      res.setHeader(
+        'Cache-Control',
+        article.fallbackOnly
+          ? 'no-store'
+          : 'public, s-maxage=86400, stale-while-revalidate=604800, max-age=86400',
+      );
       res.json(article);
     } catch (error) {
       console.error('Error in /api/article:', error);
